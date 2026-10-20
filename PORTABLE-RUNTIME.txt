@@ -1,0 +1,86 @@
+LupItA resource runtime 3.1.0
+
+MODULES
+request_api.py: Worker/CLI JSON v1 boundary, explicit context, durable request IDs.
+jev_director.py + jev_router.py: authoritative selection and usage limits.
+router.py + resource_balancer.py: operational guards and shadow alternative.
+launcher.py + codex_accounts.py: existing provider execution/account checks.
+master_bridge*: existing Master browser advice (legacy owner enrollment).
+master_memory.py: existing Master MCP continuity (legacy lupita namespace).
+bridge-source/: generic web broker/courier source with unbound identities and
+profiles. The owner's historical legacy_hold_resolutions.py is not distributed;
+its absence keeps unknown-effect holds closed. New owner config must explicitly
+enroll the browser extension/profile, allowed project and exact account controls.
+project-cli-kit/: existing Windows sealed project session, scoped Bridge and
+Obsidian adapters. This remains separate from the Master adapters; both are
+packaged, not silently merged or declared equivalent.
+portable.py: reproducible build, isolated install, verification and rollback.
+
+BUILD AND INSTALL (Python 3.12+)
+From the repository:
+  python scripts/build_portable_release.py --output dist/lupita-runtime-3.1.0.zip
+Use the artifact SHA256 in the adjacent .sha256 file:
+  python -m work_control.portable install --archive <zip> --destination <empty-install-directory> --sha256 <reviewed-sha256>
+Set PYTHONPATH=src if running without installing the package. Alternatively:
+  python -m pip install --no-deps .
+Then use lupita-portable or python -m work_control.portable.
+
+NEW PROJECT (no account, context or credentials are imported)
+  python <install>/lupita.py init --runtime-root <new-runtime> --workspace <project-workspace> --project my-project
+The runtime and workspace must be separate directories. Existing runtime data
+is never overwritten. The receipt truthfully reports providers requiring local
+onboarding, Bridge/Obsidian/browser unbound, Jev director requiring its API key.
+The new context consists only of neutral empty memory headings.
+Start its independent human interface with:
+  python <install>/lupita.py shell --runtime-root <runtime> --project my-project
+Write ordinary tasks; /status shows local pool/configuration data and /exit
+closes the CLI. It uses the same request IDs, Jev and execution guards as Worker.
+
+ONBOARDING ON ANOTHER PC
+Install and authenticate the provider CLIs under that PC owner's accounts.
+Bind verified Personal Codex account identifiers/home in config/codex-accounts.json.
+Populate config/routing.json with that installation's actual model catalog;
+the existing launcher resolves codex and agy on that machine's PATH. Review
+config/launch.json for the supported sandbox and timeout settings. See the existing
+launcher and Codex account modules for the exact schema; unknown/unverified
+identity and exhausted pools remain blocked. The bootstrap's --catalog accepts
+an explicitly supplied routing catalog, allowing only Personal Codex/AGY pools.
+Supply Jev via TYPESAFE_API_KEY or the existing Windows DPAPI mechanism.
+Enable execution only after the local identity/sandbox checks pass. No quota
+is assumed available. Enterprise and GitLab are excluded by the portable path.
+The provider-bindings example is an onboarding checklist, not a consumed config.
+
+Browser Bridge and Work-Memory require separately enrolled machine-local
+transports and namespaces. The existing Windows project kit provides those
+adapters. This bootstrap does not reuse the legacy Master's fixed owner/profile
+or lupita namespace. UNBOUND is intentional until local enrollment is tested.
+Do not copy browser profiles, auth.json, tokens or someone else's vault.
+
+WORKER / CLIENT CONTRACT
+  python <install>/lupita.py worker-task --runtime-root <runtime> --request-file <request.json> --result-file <response.json>
+Source/installed package equivalent:
+  python -m work_control worker-task --runtime-root <runtime> --request-file <request.json> --result-file <response.json>
+Request schema_version 1 includes request_id, project, task, context:[{source,text}],
+mode, complexity, latency_budget_ms, optional response_style concise/detailed.
+The result contains schema_version, request_id, status, answer, artifacts, error,
+evidence. Status returned means answer returned, not independently verified work.
+Latency budget is a target; it does not invent provider speed guarantees. The
+client may stop waiting, but must retain the request ID and inspect the receipt.
+Replay of an already completed request returns the saved receipt; a running or
+interrupted request is blocked rather than automatically resent. Context is
+explicitly attached to the packet, never silently selected from another project.
+
+ROLLBACK
+  python <install>/lupita.py rollback --destination <install>
+This verifies previous/current source seals and changes only the active release
+pointer. Runtime config, memory, provider authentication and workspace remain
+outside versioned releases. A modified release fails verification; preserve and
+review it instead of forcing rollback over local edits.
+
+PLATFORM / VERIFICATION LIMITS
+Windows is primary. Archive, bootstrap and JSON contract use Python stdlib and
+can be tested on Windows/Linux/macOS; provider sandboxes, AGY session integration,
+browser transports and audio are platform-specific and require acceptance on
+the target PC. Offline tests use a stub backend and prove packaging, request
+continuity, identity scope and rollback; they do not claim live provider success.
+No installer silently activates a provider or spends tokens.

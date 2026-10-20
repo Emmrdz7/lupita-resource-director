@@ -1,0 +1,45 @@
+name: Project CLI capabilities
+
+on:
+  pull_request:
+    paths:
+      - "profiles/**"
+      - "templates/project-cli-kit/**"
+      - "scripts/**project_cli**"
+      - "tests/test_project_cli_v3.py"
+      - "releases/project-cli-capabilities-3.0.0/**"
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run package and compatibility tests
+        run: python -m unittest tests.test_project_cli_v3 tests.test_jev_release
+      - name: Rebuild sealed source and artifact
+        shell: pwsh
+        run: |
+          python templates/project-cli-kit/build_kit_manifest.py
+          python scripts/build_project_cli_release.py
+          git diff --exit-code -- templates/project-cli-kit/kit-manifest.json releases/project-cli-capabilities-3.0.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project-cli-capabilities-3.0.0
+          path: releases/project-cli-capabilities-3.0.0/
+
+  target-contracts:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [rpminc, personal, station, new-project]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/verify_project_cli_target.py ${{ matrix.target }}

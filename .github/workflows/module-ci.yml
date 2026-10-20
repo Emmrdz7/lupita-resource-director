@@ -1,0 +1,40 @@
+name: Module CI and package
+on:
+  push:
+    branches: [main, master, 'codex/**', 'feature/**', 'fix/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: module-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify-and-package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build and test dependencies
+        run: python -m pip install -c requirements-ci.lock build setuptools wheel ".[test]"
+      - name: Check source boundary
+        run: python scripts/check_source.py
+      - name: Test modules and package
+        run: python scripts/module_ci.py
+      - name: Preserve test/build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: module-evidence-${{ github.sha }}
+          path: .artifacts/ci.log
+      - name: Publish verified deployable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ github.sha }}
+          path: |
+            .artifacts/*.whl
+            .artifacts/build-receipt.json

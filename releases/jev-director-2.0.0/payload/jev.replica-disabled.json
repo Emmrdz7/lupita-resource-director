@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "release": "jev-director-2.0.0",
+  "catalog_format": "group-variant-v1",
+  "enabled": false,
+  "mode": "shadow",
+  "director_projects": [],
+  "auto_promote_to_guarded": false,
+  "automatic_takeover": false,
+  "automatic_topup": false,
+  "promotion_requires_owner_decision": true,
+  "fallback_policy": "stop_and_review",
+  "programmatic_role": "shadow"
+}

@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "projects": {"lupita": "lupita"},
+  "python": "C:\\Users\\Emmanuel Rodriguez\\.codex\\work-memory-mcp\\.venv\\Scripts\\python.exe",
+  "server": "C:\\Users\\Emmanuel Rodriguez\\.codex\\work-memory-mcp\\server.py",
+  "vault": "C:\\Users\\Emmanuel Rodriguez\\Work-Memory",
+  "timeout_seconds": 6.0,
+  "context_chars": 1400
+}

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lupita-resource-director"
+version = "3.1.0"
+description = "Jev-directed local resource orchestration with project-scoped context"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["jsonschema>=4,<5"]
+
+[project.scripts]
+lupita-runtime = "work_control.request_api:main"
+lupita-work = "work_control.cli:main"
+lupita-portable = "work_control.portable:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["work_control*"]

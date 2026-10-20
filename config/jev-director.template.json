@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "release": "jev-director-2.0.0",
+  "catalog_format": "group-variant-v1",
+  "enabled": true,
+  "mode": "director",
+  "director_projects": ["lupita"],
+  "auto_promote_to_guarded": false,
+  "model": "jev-latest",
+  "api_url": "https://api.typesafe.ai/v1/systemone",
+  "timeout_seconds": 15,
+  "max_calls_per_hour": 30,
+  "max_calls_per_day": 200,
+  "director_max_task_chars": 12000,
+  "fallback_policy": "stop_and_review",
+  "programmatic_role": "shadow",
+  "automatic_takeover": false,
+  "automatic_topup": false
+}
