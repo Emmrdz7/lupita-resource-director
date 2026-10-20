@@ -3,10 +3,14 @@ name: Project CLI capabilities
 on:
   pull_request:
     paths:
+      - ".gitattributes"
+      - ".github/workflows/project-cli-capabilities.yml"
       - "profiles/**"
       - "templates/project-cli-kit/**"
       - "scripts/**project_cli**"
       - "tests/test_project_cli_v3.py"
+      - "tests/test_jev_release.py"
+      - "releases/jev-director-2.0.0/**"
       - "releases/project-cli-capabilities-3.0.0/**"
   workflow_dispatch:
 

@@ -1,0 +1,8 @@
+# These legacy distributions seal raw bytes, including their existing line endings.
+# Preserve Git blob bytes on every checkout; autocrlf would invalidate the seals.
+# Do not normalize historical releases without regenerating their manifests.
+/templates/project-cli-kit/** -text
+/profiles/*/work_control/** -text
+/releases/jev-director-2.0.0/** -text
+/releases/project-cli-capabilities-3.0.0/** -text
+*.zip binary

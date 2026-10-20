@@ -2,7 +2,7 @@
   "schema": 1,
   "release": "project-cli-capabilities-3.0.0",
   "artifact": "project-cli-capabilities-3.0.0.zip",
-  "artifact_sha256": "fb4301f99cf56c29cefc7b3a4b20431a1d6db2e41bce3f58542925ff2df99993",
+  "artifact_sha256": "9351daf760ea64452acc5674a1e677dba7e8dfc57dd751300b50820fe5587b04",
   "targets": [
     "rpminc",
     "personal",
@@ -56,7 +56,7 @@
     },
     {
       "path": "provision_project.py",
-      "sha256": "8e397740d69c81c631162099f850bbaf4cc479fdfabcbbce70d331a9062d8c09"
+      "sha256": "2df757e74ecf7c153beb8914b5ee4b511f3f949c9adc26d2bc08ca4016db0e93"
     },
     {
       "path": "research_templates.py",
