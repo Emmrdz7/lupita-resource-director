@@ -306,6 +306,7 @@
     <Compile Include="tests\test_usage_receipts.py" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include=".gitattributes" />
     <Content Include=".github\workflows\module-ci.yml" />
     <Content Include=".github\workflows\project-cli-capabilities.yml" />
     <Content Include=".gitignore" />
