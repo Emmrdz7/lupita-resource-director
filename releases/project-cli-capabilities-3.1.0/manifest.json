@@ -1,0 +1,295 @@
+{
+  "schema": 1,
+  "release": "project-cli-capabilities-3.1.0",
+  "artifact": "project-cli-capabilities-3.1.0.zip",
+  "artifact_sha256": "12064f582ab782b4745f9f6a7272a9eb1f8d88487d954c06c03ecb1f8ffa2c4f",
+  "targets": [
+    "rpminc",
+    "personal",
+    "station",
+    "tcna",
+    "new-project"
+  ],
+  "excluded_targets": [
+    "TRR"
+  ],
+  "context_payloads": [],
+  "capabilities": [
+    "shared-resource-pool",
+    "bridge",
+    "jev-director",
+    "programmatic-shadow",
+    "layer-telemetry",
+    "obsidian-context"
+  ],
+  "files": [
+    {
+      "path": "README.txt",
+      "sha256": "d723b8fcb6cf2e32e3eeb8446db4b4417a1b4de334bff646c267f617bca1dc6e"
+    },
+    {
+      "path": "build_kit_manifest.py",
+      "sha256": "224f673241dcb4e2832736419e9c1bfd4823fec3ce5e3e72e9f4af54c82db2a5"
+    },
+    {
+      "path": "chat/session-runtime/remote_registry.py",
+      "sha256": "ccdfb4003e078b373ce2f15c09bc42318d96b7bb496baf5a4c7c0215eec0a15b"
+    },
+    {
+      "path": "chat/session-runtime/session_launcher.py",
+      "sha256": "1b60921a00aa535de28885b23f4b6a116a778ba1f47bf943e760920580276fae"
+    },
+    {
+      "path": "chat/session-runtime/stderr_filter.py",
+      "sha256": "b787b9073bd3be0a11aa22fd48b25ab945411a8430aac2b46344a7ab56675999"
+    },
+    {
+      "path": "kit-manifest.json",
+      "sha256": "0ad1bcf6a6c9e8bdaacbe373b5007359b9e9915c7ac83311dcc7ef82b532f33a"
+    },
+    {
+      "path": "memory_initialize.py",
+      "sha256": "68cdd72c240e8291277e63985ce9715f96b21ced67ebd625e8e77ba908a36695"
+    },
+    {
+      "path": "project_director_hook.py",
+      "sha256": "3bed9828bbb78c4a5d4d786a69eaa0a5acd5d5900b9e02fc951cafabe167ba3f"
+    },
+    {
+      "path": "provision_project.py",
+      "sha256": "2df757e74ecf7c153beb8914b5ee4b511f3f949c9adc26d2bc08ca4016db0e93"
+    },
+    {
+      "path": "research_templates.py",
+      "sha256": "88a25b6c5369d7192384f7a7565fd8d162bc81de41fa99a505a67f3eeba9052d"
+    },
+    {
+      "path": "runtime_templates.py",
+      "sha256": "33b7747e56bc9dc1d9e0be86f58dec60f4cb06b72ef8f04b4013e810a753f558"
+    },
+    {
+      "path": "src/work_control/__init__.py",
+      "sha256": "91447944015cec709e8aa7655f7e9d64e1e4508e7023a57fe3746911c0fc6fed"
+    },
+    {
+      "path": "src/work_control/__main__.py",
+      "sha256": "935a1c1166b0c1ea35a82256345000bf2c73ded718d77773bc27a71ecce28f7d"
+    },
+    {
+      "path": "src/work_control/acceptance.py",
+      "sha256": "8a0744759e40c1eb344ad2d0f686020a887dbcbfad780d628e3ecdd321091ef4"
+    },
+    {
+      "path": "src/work_control/authority.py",
+      "sha256": "1adb22f6a0ffca6ff5112406b9b326254d82459f710275e7b30a3da282335591"
+    },
+    {
+      "path": "src/work_control/bridge_director.py",
+      "sha256": "97ffb60ed9c83e56fcf86e15ed08632d563b7e5c8fc78b2bf4b2ebd332b233de"
+    },
+    {
+      "path": "src/work_control/bridge_research.py",
+      "sha256": "3630b28e563fa7785fb4a48f76a6a93a6d0abba9dc1dbe5a48fc2ce3ae30fd56"
+    },
+    {
+      "path": "src/work_control/broker.py",
+      "sha256": "106af7703aca9c21718891ac2cd866cad92328cf8c316a8a231bc703759ffa45"
+    },
+    {
+      "path": "src/work_control/browser_control.py",
+      "sha256": "0f1af22d2884d1d66668adf0b2b1b2eb2d37ba0bd297dd371af2dea6dddcbe14"
+    },
+    {
+      "path": "src/work_control/cli.py",
+      "sha256": "9e59acbf8122484037ec03ed9ce3437d8107ede162641a1d7c83dbe56df09860"
+    },
+    {
+      "path": "src/work_control/codex_accounts.py",
+      "sha256": "ddf1d6dd384ee891ec6dbed1886e8db8a8596d1aefcec989615c7916220ef0ff"
+    },
+    {
+      "path": "src/work_control/config.py",
+      "sha256": "d8645c12ac2f05b0ad00bb0db9429c02ec3eb83714290753160ef2623f0ba49b"
+    },
+    {
+      "path": "src/work_control/director_advice.py",
+      "sha256": "d9f64f9ca36f004a679574c911319e41a589588dee1f8b082af6c59ed0704d32"
+    },
+    {
+      "path": "src/work_control/doctor.py",
+      "sha256": "e738f3033a9a3f6836ee6d0ab7f4230bd47edf53bb38d5ebcb011840d4d59506"
+    },
+    {
+      "path": "src/work_control/execution_cost_policy.py",
+      "sha256": "2bbb465df98dbd0dc109c8b88899dcb34cd17d12f99ed1900ec8e7c73cfe413d"
+    },
+    {
+      "path": "src/work_control/execution_deadline.py",
+      "sha256": "7a5b21c86a6d117b4fd8c083f77b6ccd708e72d3e08fce3dc6f040b617bfbd13"
+    },
+    {
+      "path": "src/work_control/frontdoor_dispatch.py",
+      "sha256": "4efacb128453e401eda0933de1d9493cced30388c0cc694626759ff37cfdeabb"
+    },
+    {
+      "path": "src/work_control/global_resources.py",
+      "sha256": "a8f6de9b4967a07a846a9510c33bc04ad64c9b8abb3c9bbd78b8f17be8acd3bb"
+    },
+    {
+      "path": "src/work_control/indexer.py",
+      "sha256": "a2acd230500a757c0941f9cf9943eaa25c734a55c21c9a6eb50befc07617e149"
+    },
+    {
+      "path": "src/work_control/integration_status.py",
+      "sha256": "858ffd961ce2749697db4a58fb438e50fc72153abb75ce3b858af520f53e8af0"
+    },
+    {
+      "path": "src/work_control/jev_director.py",
+      "sha256": "4a0f9f90ec3e82a98ccc4996b62ffea53187a12ddd1d5d09c00975a8f85ce740"
+    },
+    {
+      "path": "src/work_control/jev_evaluation.py",
+      "sha256": "52fe07f2ba620bb49c6a1b992875c420b21ee511b39477eca178e7b5a71ef97b"
+    },
+    {
+      "path": "src/work_control/jev_router.py",
+      "sha256": "0f0dcd9fbc11dfdd1dc385d09eef69b74744a14bd625f02a37834df57eab30cb"
+    },
+    {
+      "path": "src/work_control/jev_telemetry.py",
+      "sha256": "d4352f139bf41201a80171a5f7f9bd20c65a63969b9443ed8c612c69fc76cfa7"
+    },
+    {
+      "path": "src/work_control/launcher.py",
+      "sha256": "7bd5ee2be7cfe4e0fef62c1fc66d8c9990d2b5173242541367961fe1764e152e"
+    },
+    {
+      "path": "src/work_control/locks.py",
+      "sha256": "414249b2e950955227ce79bc5aa251e14223f0e6560751de6cb56dcb50671333"
+    },
+    {
+      "path": "src/work_control/meeting_policy.py",
+      "sha256": "d394eca64a032e49a37c7d9803d6e6116be2db005d1b2cfdbd880e250aea1b0b"
+    },
+    {
+      "path": "src/work_control/memory.py",
+      "sha256": "c7880b639424af0123bc38248dd6da538e39a869bd300dfaaded80defca4c7b4"
+    },
+    {
+      "path": "src/work_control/memory_cache_worker.py",
+      "sha256": "6e091aa25e9a88c0670ef51d8b5cb3c0bffc51ba42db7d1c727236a38d91d533"
+    },
+    {
+      "path": "src/work_control/memory_read_cache.py",
+      "sha256": "2fd5e50d7b277bb80dd65196894eb56abb5390198eb29b9bf4324e99d74fe1de"
+    },
+    {
+      "path": "src/work_control/memory_transport_runner.py",
+      "sha256": "633a109ca8c38ddb0e3d699818f5e4e3c723c939e2b387405e5a906f8383b209"
+    },
+    {
+      "path": "src/work_control/native_user_request.py",
+      "sha256": "c4fd87302e6819a3b49470a6dd46ef799f77731331d4dc3819ed95e5c274deb5"
+    },
+    {
+      "path": "src/work_control/obsidian_bridge.py",
+      "sha256": "1f51ad4cfeb06363ecc2ee8e9afac77a71db103960943b7d0ada7c7f4476e97d"
+    },
+    {
+      "path": "src/work_control/outbox.py",
+      "sha256": "f37b243b9a2efd0559642742cbb74f646f2685f7cf2e60793e6f7eed17b389e6"
+    },
+    {
+      "path": "src/work_control/packet.py",
+      "sha256": "6cb3d493c1409b07400d461418d79e257906ecd2def90c3973a31f8eedf0bb15"
+    },
+    {
+      "path": "src/work_control/policy.py",
+      "sha256": "ccdfb0b2fd369549c56c816e681621857d127a84b790a0a355e3dcd118db0fd0"
+    },
+    {
+      "path": "src/work_control/process_runner.py",
+      "sha256": "d87014c132a499a1be99fc14052efd9891776037605ae5b8c62783b98d84d821"
+    },
+    {
+      "path": "src/work_control/project_binding.py",
+      "sha256": "86b81d43cd9988fa6db4abdcefcf8acb28b4f77ef6f477cacd0942ea3c53cf1b"
+    },
+    {
+      "path": "src/work_control/quota_projection.py",
+      "sha256": "68e3977ae02cd55a936658f245e972f8a8c3b1a03c980d66c7c64fe5c2dffd2d"
+    },
+    {
+      "path": "src/work_control/quota_refresh_worker.py",
+      "sha256": "cde12015ef6728c85056d821e1c7428477b61cd9c24deaca2320f5af88e9561b"
+    },
+    {
+      "path": "src/work_control/resource_balancer.py",
+      "sha256": "03d6795e862a8fb440c49292a1e8eceb6f4638038d6e769f2ddd36bc7a7e6a13"
+    },
+    {
+      "path": "src/work_control/router.py",
+      "sha256": "c87e689b4101a1c28a78d9c83cfe73d71d6d9d528569f71b3b2ac79e6e3961ac"
+    },
+    {
+      "path": "src/work_control/security.py",
+      "sha256": "0b926374bf9c933806cde544dab9d3e524e198d045c61d299dffc7f566ac7d80"
+    },
+    {
+      "path": "src/work_control/service_telemetry.py",
+      "sha256": "65d032e993b82d746c0d9f1371daac027cb4c7f3a1fd529b67ad3e7f9ff34be0"
+    },
+    {
+      "path": "src/work_control/task_metrics.py",
+      "sha256": "d3823266aa1c8130d7d4553750795baee77f561d8c35e9d42d348116521b05fb"
+    },
+    {
+      "path": "src/work_control/task_store.py",
+      "sha256": "69e3dbb0442635e02393b809bcd4e05752e6bbe8e5d238e07d47276aa05acb94"
+    },
+    {
+      "path": "src/work_control/vendor_cli.py",
+      "sha256": "2322556c5a0e5bfba3148de4ae7284b9989e8b6476f304c531556ff8fb922d9a"
+    },
+    {
+      "path": "src/work_control/vendor_runtime.py",
+      "sha256": "5c089dbcd0a909ed70f9667bf65e246286684bec47b7e088e14d02ee21db2b66"
+    },
+    {
+      "path": "src/work_control/vendor_worker.py",
+      "sha256": "0b75885dafc2df02cd3f2423b7284f78a40d11aeb156fff0f080cc87895d24a7"
+    },
+    {
+      "path": "src/work_control/verification.py",
+      "sha256": "7414a5793cbda6a4c10bccde2a5f7257f613afb19e704f7fd54514c798eea982"
+    },
+    {
+      "path": "src/work_control/work_memory_worker.py",
+      "sha256": "de00b92120bd464da5283607886585f0cba871e2b86fab1bd3188e974630bafc"
+    },
+    {
+      "path": "statusline/footer_cache_refresh.py",
+      "sha256": "95ed786e86661e1f52e4928fa0fb903421e33ae77ce1155d7ff0d3705db09687"
+    },
+    {
+      "path": "statusline/private_jev_status.py",
+      "sha256": "4ae85c2c899e34f0b952b7c67b73dcf48ee0ac4404564ca52c3cfd7da840f8b2"
+    },
+    {
+      "path": "statusline/private_memory_status.py",
+      "sha256": "82650e7c978208340173b8ab37b8649134d99535a7580b248069c5aeb7802f7a"
+    },
+    {
+      "path": "statusline/usage_status.py",
+      "sha256": "f3e05ae5115a19ed1dd17bda0729d23fdc9bd9031a46235e3f0244650552f76d"
+    },
+    {
+      "path": "statusline_dispatcher.py",
+      "sha256": "c04542933fd6f305e7352d32d30a9bdc6f150d4ff27a70e96859018207fc50c3"
+    },
+    {
+      "path": "upgrade_existing.py",
+      "sha256": "35661560db4e05d3d90ff34bd55d4dece1bd0f4f5a1dcfacc61f9154f92bc6cc"
+    }
+  ]
+}

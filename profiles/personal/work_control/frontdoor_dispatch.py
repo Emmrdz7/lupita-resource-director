@@ -296,11 +296,14 @@ def classify(text, infer_mode=None):
         return {"kind": "gateway", "reason": "manual_external_or_irreversible_action"}
     if _TRANSCRIPT.search(text):
         return {"kind": "gateway", "reason": "raw_transcript_requires_gateway"}
+    # A command naming an existing research UUID is continuation, not new work.
+    if re.match(r"^\s*/?(?:bridge-research|web-research(?:\.ps1)?)\s+(?:get|status|collect|archive|commit|confirm-plan)\b", text, re.I):
+        return {"kind": "gateway", "reason": "existing_research_continuation"}
+    if _durable_web_research_requested(text):
+        return {"kind": "delegate", "reason": "jev_managed_web_research", "mode": "plan"}
     mode = infer_mode(text, "auto") if infer_mode is not None else "review"
     if mode in {"browser", "meeting"}:
         return {"kind": "gateway", "reason": "project_browser_or_meeting_route", "mode": mode}
-    if _durable_web_research_requested(text):
-        return {"kind": "gateway", "reason": "durable_web_research", "mode": "research"}
     if _QUESTION.match(text) and len(text) < 600 and not _ACTION.search(text):
         return {"kind": "gateway", "reason": "short_question"}
     if not _ACTION.search(text) and len(text.strip()) < 600:
@@ -446,35 +449,18 @@ def _research_gateway_steps(context, descriptor):
     """Current own-session reminder; no rule reload assumption or execution."""
     project = context["project"]
     control = context["scope"].parent.parent
-    config = (control / "web-chat-bridge" / (project + ".json") if project in {"rpminc", "personal", "station"}
-              else context["scope"] / "config/bridge-client-template.json")
+    config = control / "web-chat-bridge" / (project + ".json")
     helper = control / "web-chat-bridge/web-research.ps1"
-    rule = context["root"] / ".agents/rules/web-research.md"
     namespace = descriptor["integration_contract"]["memory_namespace"]
     message = (
-        "This explicit nonurgent research request uses the durable web-research gateway, "
-        "not the generic delegate command mentioned by the continuity reminder. "
-        "Acknowledge immediately. Read this project's installed rule now, even if session rules are cached: "
-        + str(rule) + ". Use only project " + project + " and Work-Memory namespace " + str(namespace) + ". "
-        "The current gateway has not sent or executed research. Invoke the installed helper yourself: "
-        + str(helper) + " --config " + str(config) + ". "
-        "Build a dossier with research_context.build_dossier from explicitly authorized own-project sources, "
-        "actual destination authorization and no secrets; observe the requested account/workspace/model. "
-        "Use submit --packet <own JSON path> to queue one UUID; send <UUID> prepares and validates the "
-        "authorized draft without submitting it. When prepared with commit_prepared_request, invoke "
-        "commit <UUID> --preparation-sha256 <exact pending_action.preparation_sha256> yourself under "
-        "the existing dossier/destination authorization. Preserve that UUID and exact hash. The worker "
-        "rechecks the same account/mode/tab/draft before one Send; a changed draft stays blocked. "
-        "If a job already exists, read its current get/status and continue only its recorded phase: "
-        "commit a verified prepared draft, review and confirm-plan an authorized deep-research plan "
-        "using its exact pending_action.plan_sha256, or collect an already sent job. Read the full "
-        "pending_action.plan_text before confirming; a material scope/permission change stays blocked. "
-        "Never replay, create a replacement UUID or retry an uncertain send/commit; use get/collect. "
-        "Collection never sends, commits or approves plans. Do not switch accounts while held/uncertain. "
-        "Return ID/state and release the CLI; collect after independent work or on a later turn. "
-        "After verified complete retrieval, archive the full report and review it before any curated MCP "
-        "memory return. Never write the vault directly. An unbound/disabled client stays disabled; report "
-        "the concrete blocker. Do not ask the user to run commands or restart. MFA remains interactive."
+        "An earlier durable-research gateway handoff already exists for this exact human turn. "
+        "Do not convert it to a new Jev task, submit a new UUID, send, commit or approve a plan automatically. "
+        "Inspect only this project's existing research status/get result and collect an already sent request "
+        "by its recorded UUID. Use " + str(helper) + " --config " + str(config) + ". "
+        "Project: " + project + "; Work-Memory namespace: " + str(namespace) + ". "
+        "If no existing UUID can be established, report that fact and wait for a new explicit human task. "
+        "New substantial research requests go through the managed Jev director; this reminder does not "
+        "authorize replay of the historical gateway turn."
     )
     return {"injectSteps": [{"ephemeralMessage": message}]}
 
@@ -516,11 +502,11 @@ def _prepare_locked(payload, event, descriptor, *, infer_mode=None, home=None, n
                 if (job.get("phase") == "GATEWAY" and job.get("reason") == "durable_web_research"
                         and job.get("human_step") == human["step_index"]
                         and job.get("human_sha256") == human["text_sha256"]
-                        and classify(dispatch_text(human["text"]), infer_mode).get("reason") == "durable_web_research"):
+                        and classify(dispatch_text(human["text"]), infer_mode).get("reason") == "jev_managed_web_research"):
                     return _research_gateway_steps(context, descriptor)
                 # Prepared means a tool was already injected. Do not reinject
                 # after ambiguous transport; a model sees the pending job only.
-                return {"injectSteps": [{"ephemeralMessage": "A resource-director handoff already exists for this human turn. Do not launch a second worker or repeat effects. Summarize its existing tool result or report the exact pending/blocking state."}]} if job.get("phase") in {"PREPARED", "RUNNING", "UNKNOWN_EFFECT"} else {}
+                return {"injectSteps": [{"ephemeralMessage": "A resource-director handoff already exists for this human turn. Do not launch a second worker or repeat effects. Summarize its existing tool result or report the exact pending/blocking state."}]} if job.get("phase") in {"PREPARED", "RUNNING", "UNKNOWN_EFFECT", "PENDING"} else {}
             decision = classify(dispatch_text(human["text"]), infer_mode)
             if decision["kind"] != "delegate":
                 _atomic(meta, {"schema": VERSION, "project": context["project"], "session_key": context["session_key"], "generation": context["generation"], "human_step": human["step_index"], "human_created_at": human["created_at"], "human_sha256": human["text_sha256"], "phase": "GATEWAY", "reason": decision["reason"], "updated_utc": datetime.fromtimestamp(context["now"], timezone.utc).isoformat()})
@@ -536,7 +522,7 @@ def _prepare_locked(payload, event, descriptor, *, infer_mode=None, home=None, n
             # metadata/audit. It is deleted on terminal state or uncertain crash.
             with task.open("x", encoding="utf-8", newline="") as f:
                 f.write(human["text"])
-            job = {"schema": VERSION, "project": context["project"], "session_key": context["session_key"], "generation": context["generation"], "human_step": human["step_index"], "human_created_at": human["created_at"], "human_sha256": human["text_sha256"], "human_raw_content_sha256": human["raw_content_sha256"], "human_envelope": human["envelope"], "phase": "PREPARED", "injection_prepared": True, "injection_is_execution_receipt": False, "dispatcher_route": DISPATCHER_ROUTE, "command_sha256": hashlib.sha256(command.encode()).hexdigest(), "updated_utc": datetime.fromtimestamp(context["now"], timezone.utc).isoformat()}
+            job = {"schema": VERSION, "project": context["project"], "session_key": context["session_key"], "generation": context["generation"], "human_step": human["step_index"], "human_created_at": human["created_at"], "human_sha256": human["text_sha256"], "human_raw_content_sha256": human["raw_content_sha256"], "human_envelope": human["envelope"], "phase": "PREPARED", "managed_research": decision.get("reason") == "jev_managed_web_research", "injection_prepared": True, "injection_is_execution_receipt": False, "dispatcher_route": DISPATCHER_ROUTE, "command_sha256": hashlib.sha256(command.encode()).hexdigest(), "updated_utc": datetime.fromtimestamp(context["now"], timezone.utc).isoformat()}
             try:
                 _atomic(meta, job)
             except BaseException:
@@ -728,7 +714,7 @@ def _execute_locked(descriptor, job_id, *, home=None, now=None, runner=None, emi
             return {"phase": "CANCELLED", "replayed": False,
                     "reason": "own_session_live_meeting"}
         wrapper = context["scope"] / ("work-rpm.ps1" if context["project"] == "rpminc" else "work-" + context["project"] + ".ps1")
-        argv = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper), "--json", "delegate", "--project", context["project"], "--task-file", str(task), "--request-id", job_id, "--mode", "auto", "--complexity", "auto", "--strategy", "auto", "--timeout-seconds", "1200"]
+        argv = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper), "--json", "delegate", "--project", context["project"], "--task-file", str(task), "--request-id", job_id, "--mode", "plan" if job.get("managed_research") is True else "auto", "--complexity", "auto", "--strategy", "auto", "--timeout-seconds", "1200"]
         job.update(phase="RUNNING", started_utc=datetime.now(timezone.utc).isoformat(), worker_pid=os.getpid())
         _atomic(meta, job)
         emit("OK, working on it.\n", flush=True)
@@ -740,7 +726,9 @@ def _execute_locked(descriptor, job_id, *, home=None, now=None, runner=None, emi
             completed = (runner or subprocess.run)(argv, cwd=context["root"], env=env, stdin=subprocess.DEVNULL,
                                                    capture_output=True, text=True, timeout=1250)
             result = _compact_result(completed)
-            phase = "UNKNOWN_EFFECT" if result["state"] in {"UNKNOWN_EFFECT", "RUNNING"} else "COMPLETED" if completed.returncode == 0 else "FAILED"
+            phase = ("PENDING" if result["state"] == "PENDING_RESEARCH" else
+                     "UNKNOWN_EFFECT" if result["state"] in {"UNKNOWN_EFFECT", "RUNNING"} else
+                     "COMPLETED" if completed.returncode == 0 else "FAILED")
             job.update(phase=phase, result_state=result["state"], exit_code=completed.returncode,
                        result_dir=result.get("result_dir"), response_is_verified=result["response_is_verified"],
                        packet_id=result.get("packet_id"), resource_selection=result.get("resource_selection", {}), elapsed_ms=result.get("elapsed_ms"), elapsed_basis=result.get("elapsed_basis", "unknown"), verification=result.get("verification", {}), metrics=result.get("metrics", {}),

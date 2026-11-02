@@ -31,6 +31,7 @@
     <Compile Include="src\work_control\acceptance.py" />
     <Compile Include="src\work_control\authority.py" />
     <Compile Include="src\work_control\bridge_director.py" />
+    <Compile Include="src\work_control\bridge_research.py" />
     <Compile Include="src\work_control\broker.py" />
     <Compile Include="src\work_control\browser_control.py" />
     <Compile Include="src\work_control\cli.py" />

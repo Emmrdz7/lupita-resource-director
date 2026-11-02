@@ -20,9 +20,10 @@ import subprocess
 import time
 import uuid
 
-ADVISORS = ('chatgpt-personal', 'chatgpt-enterprise-standard', 'chatgpt-enterprise-premium', 'deepseek')
-SOURCES = dict(zip(ADVISORS, ('chatgpt_personal', 'chatgpt_enterprise_standard', 'chatgpt_enterprise_premium', 'deepseek')))
-PROJECTS = ('rpminc', 'personal', 'station')
+ADVISORS = ('chatgpt-personal', 'deepseek')
+SOURCES = {'chatgpt-personal': 'chatgpt_personal', 'deepseek': 'deepseek'}
+RETIRED_ADVISORS = frozenset({'chatgpt-enterprise-standard', 'chatgpt-enterprise-premium'})
+PROJECTS = ('rpminc', 'personal', 'station', 'tcna')
 PROJECT_ID = re.compile(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z', re.ASCII)
 EXCLUDED_IDS = {'trr', 'therealreal', 'con', 'prn', 'aux', 'nul',
                 *('com'+str(i) for i in range(1, 10)), *('lpt'+str(i) for i in range(1, 10))}
@@ -33,7 +34,7 @@ DEFAULT_POLICY = {
     'max_hourly_per_advisor': 4, 'max_daily_per_project': 20,
     'max_inflight': 1, 'identity_observation_ttl_seconds': 86400,
     'failure_cooldown_seconds': 600, 'require_explicit_brief_authorization': True,
-    'automatic_task_kinds': ['reasoning', 'planning', 'architecture', 'review', 'coding', 'algorithm', 'math'],
+    'automatic_task_kinds': ['research', 'reasoning', 'planning', 'architecture', 'review', 'coding', 'algorithm', 'math'],
     'note': 'Limits count courier attempts, not web allowance, dollars or tokens. Advice is never independent verification.'
 }
 _TAG = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\Z')
@@ -108,7 +109,7 @@ def normalize_policy(raw=None):
     p = {**DEFAULT_POLICY, **raw}
     if p['schema'] != 1 or type(p['enabled']) is not bool or type(p['require_explicit_brief_authorization']) is not bool:
         raise BridgeDirectorError('Invalid bridge director policy')
-    bounds = {'max_prompt_bytes': (256, 9000), 'timeout_seconds': (30, 180),
+    bounds = {'max_prompt_bytes': (256, 9000), 'timeout_seconds': (30, 600),
               'max_hourly_attempts': (1, 100), 'max_daily_attempts': (1, 1000),
               'max_hourly_per_advisor': (1, 100), 'max_daily_per_project': (1, 1000),
               'max_inflight': (1, 1), 'identity_observation_ttl_seconds': (60, 86400),
@@ -147,14 +148,38 @@ def fast_path(mode, complexity, task_kind):
     return mode in {'meeting', 'browser'} or task_kind in {'browser', 'meeting', 'trivial'} or complexity == 'simple'
 
 
+def transport_health(root, now=None):
+    """Read browser access proof; an old denial requires explicit revalidation."""
+    path = _plain(Path(root) / 'runtime/transport-health.json')
+    try:
+        if not path.is_file() or path.stat().st_size > 4096:
+            return {}
+        value = _read(path)
+        stamp = _time(value.get('observed_at'))
+        current = time.time() if now is None else float(now)
+        if (type(value.get('schema')) is not int or value['schema'] != 1
+                or value.get('status') not in {'browser_access_disabled', 'ready'}
+                or value.get('evidence_source') != 'cua_get_state'
+                or not isinstance(value.get('proof_sha256'), str)
+                or not re.fullmatch('[a-f0-9]{64}', value['proof_sha256'])
+                or stamp is None or current - stamp < 0):
+            return {}
+        return {key: value[key] for key in ('schema', 'status', 'observed_at', 'evidence_source', 'proof_sha256')} | {'fresh': current - stamp <= 900}
+    except (OSError, ValueError, TypeError, OverflowError):
+        return {}
+
+
 def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
-                observations=None, history=None, policy=None, now=None):
+                observations=None, history=None, policy=None, now=None, transport_state=None):
     """Pure policy. Scores are declared preferences, never quality benchmarks."""
     p = normalize_policy(policy)
     if fast_path(mode, complexity, task_kind):
         return _result('skipped', 'fast_path_local')
     if not p['enabled']:
         return _result('skipped', 'bridge_director_disabled')
+    if isinstance(transport_state, dict) and transport_state.get('status') == 'browser_access_disabled':
+        return _result('blocked', 'browser_access_disabled' if transport_state.get('fresh') else 'browser_access_revalidation_required',
+                       transport_observed_at=transport_state.get('observed_at'))
     if not valid_project_id(project) or project not in p['authorized_projects'] or config.get('allowed_projects') != [project]:
         return _result('blocked', 'project_not_authorized')
     if task_kind not in p['automatic_task_kinds'] or complexity not in {'normal', 'medium', 'complex', 'critical'}:
@@ -163,16 +188,12 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
     observations = observations or {}
     history = history or []
     targets = config.get('advisors', {})
-    if not isinstance(targets, dict) or set(targets) - set(ADVISORS):
+    if not isinstance(targets, dict) or set(targets) - (set(ADVISORS) | RETIRED_ADVISORS):
         return _result('blocked', 'invalid_advisor_registry')
     binding = config.get('binding', {})
     if (binding.get('browser_family') != 'chrome' or not binding.get('profile_name')
             or not binding.get('extension_instance_id')):
         return _result('blocked', 'browser_identity_unbound')
-    standard, premium = targets.get('chatgpt-enterprise-standard', {}), targets.get('chatgpt-enterprise-premium', {})
-    if standard.get('enabled') and premium.get('enabled') and (standard.get('expected_email') == premium.get('expected_email')
-            or standard.get('workspace_name') != premium.get('workspace_name')):
-        return _result('blocked', 'enterprise_member_mapping_not_distinct')
     candidates = []
     for advisor in ADVISORS:
         target = targets.get(advisor, {})
@@ -183,10 +204,6 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
             expected = target.get('expected_email')
             if not isinstance(expected, str) or not _EMAIL.fullmatch(expected) or not target.get('account_menus'):
                 continue
-        if advisor.startswith('chatgpt-enterprise') and (target.get('seat_status') != 'assigned'
-                or target.get('seat_type') != advisor.rsplit('-', 1)[1]
-                or not target.get('workspace_name') or _time(target.get('seat_verified_at')) is None):
-            continue
         observed = observations.get(SOURCES[advisor], {})
         if not isinstance(observed, dict):
             observed = {}
@@ -203,9 +220,7 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
             continue
         preference = 0
         if task_kind in {'algorithm', 'math', 'reasoning'} and advisor == 'deepseek': preference += 35
-        if (task_kind in {'architecture', 'coding'} or risk == 'critical') and advisor == 'chatgpt-enterprise-premium': preference += 35
-        if task_kind == 'review' and advisor == 'chatgpt-enterprise-standard': preference += 30
-        if task_kind == 'planning' and advisor == 'chatgpt-personal': preference += 30
+        if task_kind in {'research', 'planning', 'architecture', 'review', 'coding'} and advisor == 'chatgpt-personal': preference += 30
         completed = [r for r in history if r.get('advisor') == advisor and r.get('status') == 'ready'
                      and type(r.get('elapsed')) in (int, float) and 0 < r['elapsed'] < 600]
         latency = sum(r['elapsed'] for r in completed[-5:])/len(completed[-5:]) if completed else None
@@ -220,6 +235,37 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
     candidates.sort(key=lambda r: (-r['score'], ADVISORS.index(r['advisor'])))
     return _result('selected', 'eligible_substantial_web_advice', selected_advisor=candidates[0]['advisor'],
                    provider=candidates[0]['provider'], candidates=candidates, latency_bound_seconds=p['timeout_seconds'])
+
+
+def advisory_catalog(project, mode, *, root=None, policy_path=None):
+    """Read-only operational catalogue for Jev; no browser, memory or model calls."""
+    if mode in {'meeting', 'browser'}:
+        return {'enabled': False, 'reason': 'fast_path_local', 'advisors': {}}
+    try:
+        from .config import config_dir, control_root
+        root = _plain(root or control_root() / 'web-chat-bridge')
+        policy = normalize_policy(_read(policy_path or config_dir() / 'bridge-director.json'))
+        if not policy['enabled'] or project not in policy['authorized_projects']:
+            return {'enabled': False, 'reason': 'project_bridge_disabled', 'advisors': {}}
+        config = _read(root / (project + '.json'))
+        observation_path = root / 'runtime' / 'web-observations.json'
+        observations = _read(observation_path).get('sources', {}) if observation_path.exists() else {}
+        # Ranking is only an observation here. Jev receives every eligible advisor.
+        planned = plan_advice(project=project, task_kind='reasoning', complexity='complex',
+                              mode=mode, config=config, policy=policy, observations=observations,
+                              transport_state=transport_health(root))
+        descriptions = {
+            'chatgpt-personal': 'Nonurgent substantial research, source comparison, architecture, planning and synthesis of bounded project context. Ask for evidence and links; web model/research tools are only those visibly available, never assumed.',
+            'deepseek': 'Independent technical reasoning, mathematical or algorithmic analysis, debugging hypotheses and alternative approaches. Advice needs local verification; never a refusal, safety or permission bypass.',
+        }
+        return {'enabled': planned['status'] == 'selected', 'reason': planned['reason'],
+                'advisors': {row['advisor']: descriptions[row['advisor']]
+                             for row in planned.get('candidates', [])},
+                'timeout_seconds': policy['timeout_seconds'], 'max_prompt_bytes': policy['max_prompt_bytes'],
+                'web_quota': 'not_exposed', 'identity_checked_before_send': True,
+                'guidance': 'Use at most one advisor when substantial nonurgent analysis benefits from it. None for simple edits, live meetings, urgent operations, direct browser actions or purely local facts. Preserve the local executor for actions and verification. Do not rotate advisors to evade refusal, account limits or permissions.'}
+    except Exception:
+        return {'enabled': False, 'reason': 'bridge_catalog_unavailable', 'advisors': {}}
 
 
 class SharedAdviceStore:
@@ -301,11 +347,11 @@ class WrapperTransport:
     def __call__(self, request, timeout):
         # The wrapper owns the whole handoff window. Leave time for the child's
         # bounded termination/output drain and the broker's durable receipt.
-        if type(timeout) is not int or not 60 <= timeout <= 180:
+        if type(timeout) is not int or not 60 <= timeout <= 600:
             return {'status':'blocked','reason':'bridge_window_requires_worker_and_finalize_budget'}
         config = _read(self.root/(self.project+'.json'))
         cap = config.get('timeout_seconds', 180)
-        if type(cap) is not int or not 30 <= cap <= 180:
+        if type(cap) is not int or not 30 <= cap <= 600:
             return {'status':'blocked','reason':'invalid_configured_bridge_worker_cap'}
         worker_timeout = min(cap, timeout - 30)
         folder = _plain(self.workspace/'.ai-control'/'inbox'/'bridge-director')
@@ -346,7 +392,7 @@ def _validated_result(raw, request, config, elapsed):
         return _result('unknown_effect', 'uncorrelated_bridge_result', effect='uncertain', **base)
     if (raw.get('id') == request['request_id'] and raw.get('project') == request['project']
             and raw.get('provider') == request['provider']
-            and type(raw.get('worker_timeout_seconds')) is int and 1 <= raw['worker_timeout_seconds'] <= 180):
+            and type(raw.get('worker_timeout_seconds')) is int and 1 <= raw['worker_timeout_seconds'] <= 600):
         base['courier_worker_timeout_seconds'] = raw['worker_timeout_seconds']
     # Courier usage measures a local Codex turn, independently of whether the
     # web response/identity can be certified. Keep failed-turn counters only
@@ -392,10 +438,13 @@ def _validated_result(raw, request, config, elapsed):
 @_audited_bridge
 def run_advice(*, project, task_id, brief, workspace, task_kind='reasoning', complexity='complex',
                mode='build', risk='normal', explicit_brief_authorized=False, policy=None,
-               bridge_root=r'C:\AI-Control\web-chat-bridge', shared_store=None, transport=None, clock=None):
+               bridge_root=r'C:\AI-Control\web-chat-bridge', shared_store=None, transport=None, clock=None,
+               selected_advisor=None):
     """Root integration seam. No provider execution or edits are authorized by advice."""
     if fast_path(mode, complexity, task_kind):
         return _result('skipped', 'fast_path_local')
+    if selected_advisor not in ADVISORS:
+        return _result('skipped', 'jev_advisor_required_no_programmatic_fallback')
     p = normalize_policy(policy)
     if not p['enabled']:
         return _result('skipped', 'bridge_director_disabled')
@@ -429,9 +478,17 @@ def run_advice(*, project, task_id, brief, workspace, task_kind='reasoning', com
         return _existing_result(prior_reservation, project, config, transport or WrapperTransport(root, workspace, project))
     selection = plan_advice(project=project, task_kind=task_kind, complexity=complexity, mode=mode,
                             risk=risk, config=config, observations=observation.get('sources', {}),
-                            history=store.history(now), policy=p, now=now)
+                            history=store.history(now), policy=p, now=now, transport_state=transport_health(root, now))
     if selection['status'] != 'selected':
         return selection
+    eligible = {item['advisor']: item for item in selection.get('candidates', [])}
+    if selected_advisor not in eligible:
+        return _result('blocked', 'jev_advisor_not_operational', selected_advisor=selected_advisor)
+    selection['shadow_advisor'] = selection['selected_advisor']
+    selection['selected_advisor'] = selected_advisor
+    selection['provider'] = eligible[selected_advisor]['provider']
+    selection['selection_authority'] = 'jev'
+    selection['reason'] = 'jev_choice_operationally_validated'
     reservation = store.reserve(project, task_id, brief, selection, p, now)
     if 'blocked' in reservation:
         return _result('blocked', reservation['blocked'])

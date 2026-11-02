@@ -33,6 +33,7 @@
     <Compile Include="profiles\personal\work_control\acceptance.py" />
     <Compile Include="profiles\personal\work_control\authority.py" />
     <Compile Include="profiles\personal\work_control\bridge_director.py" />
+    <Compile Include="profiles\personal\work_control\bridge_research.py" />
     <Compile Include="profiles\personal\work_control\broker.py" />
     <Compile Include="profiles\personal\work_control\browser_control.py" />
     <Compile Include="profiles\personal\work_control\cli.py" />
@@ -92,6 +93,7 @@
     <Compile Include="profiles\station\work_control\acceptance.py" />
     <Compile Include="profiles\station\work_control\authority.py" />
     <Compile Include="profiles\station\work_control\bridge_director.py" />
+    <Compile Include="profiles\station\work_control\bridge_research.py" />
     <Compile Include="profiles\station\work_control\broker.py" />
     <Compile Include="profiles\station\work_control\browser_control.py" />
     <Compile Include="profiles\station\work_control\cli.py" />
@@ -142,13 +144,22 @@
     <Compile Include="scripts\build_portable_release.py" />
     <Compile Include="scripts\build_project_cli_release.py" />
     <Compile Include="scripts\check_source.py" />
+    <Compile Include="scripts\configure_project_bridges.py" />
+    <Compile Include="scripts\deploy_shared_bridge.py" />
     <Compile Include="scripts\module_ci.py" />
     <Compile Include="scripts\repair_project_integrations.py" />
     <Compile Include="scripts\verify_project_cli_target.py" />
+    <Compile Include="src\bridges\web_chat\browser_account_menu.py" />
+    <Compile Include="src\bridges\web_chat\browser_app_server.py" />
+    <Compile Include="src\bridges\web_chat\browser_diagnostics.py" />
+    <Compile Include="src\bridges\web_chat\browser_receipts.py" />
+    <Compile Include="src\bridges\web_chat\browser_source.py" />
+    <Compile Include="src\bridges\web_chat\browser_transport.py" />
     <Compile Include="src\bridges\web_chat\legacy_hold_resolutions.py" />
     <Compile Include="src\bridges\web_chat\research_broker.py" />
     <Compile Include="src\bridges\web_chat\research_context.py" />
     <Compile Include="src\bridges\web_chat\research_worker.py" />
+    <Compile Include="src\bridges\web_chat\transport_health.py" />
     <Compile Include="src\bridges\web_chat\web_chat_bridge.py" />
     <Compile Include="src\bridges\web_chat\web_chat_targets.py" />
     <Compile Include="src\bridges\web_chat\web_chat_usage.py" />
@@ -218,6 +229,7 @@
     <Compile Include="templates\project-cli-kit\src\work_control\acceptance.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\authority.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\bridge_director.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\bridge_research.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\broker.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\browser_control.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\cli.py" />
@@ -269,7 +281,12 @@
     <Compile Include="templates\project-cli-kit\statusline_dispatcher.py" />
     <Compile Include="templates\project-cli-kit\upgrade_existing.py" />
     <Compile Include="tests\test_agy_models.py" />
+    <Compile Include="tests\test_bridge_pool_reporting.py" />
+    <Compile Include="tests\test_bridge_transport.py" />
+    <Compile Include="tests\test_bridge_transport_health.py" />
     <Compile Include="tests\test_codex_accounts.py" />
+    <Compile Include="tests\test_configure_project_bridges.py" />
+    <Compile Include="tests\test_deploy_shared_bridge.py" />
     <Compile Include="tests\test_footer_cache_refresh.py" />
     <Compile Include="tests\test_jev_director.py" />
     <Compile Include="tests\test_jev_evaluation.py" />
@@ -303,6 +320,9 @@
     <Compile Include="tests\test_master_startup.py" />
     <Compile Include="tests\test_master_telemetry.py" />
     <Compile Include="tests\test_portable_runtime.py" />
+    <Compile Include="tests\test_project_bridge_frontdoor.py" />
+    <Compile Include="tests\test_project_bridge_orchestration.py" />
+    <Compile Include="tests\test_project_bridge_research.py" />
     <Compile Include="tests\test_project_cli_v3.py" />
     <Compile Include="tests\test_project_integration_upgrade.py" />
     <Compile Include="tests\test_project_jev_runtime.py" />
@@ -333,6 +353,7 @@
     <Content Include="config\master-memory.template.json" />
     <Content Include="config\master-projects.template.json" />
     <Content Include="config\master-ui.template.json" />
+    <Content Include="docs\BRIDGE-POOL-20261102.md" />
     <Content Include="docs\CLI-INTEGRATION-REPAIR-20261102.md" />
     <Content Include="memory-test-702df9fd11044785b6f2e61bc7e67cd5\config\obsidian-bridge.json" />
     <Content Include="memory-test-d343306605964830817c177de4b8ab2e\config\obsidian-bridge.json" />
@@ -351,6 +372,9 @@
     <Content Include="releases\project-cli-capabilities-3.0.0\manifest.json" />
     <Content Include="releases\project-cli-capabilities-3.0.0\project-cli-capabilities-3.0.0.zip" />
     <Content Include="releases\project-cli-capabilities-3.0.0\project-cli-capabilities-3.0.0.zip.sha256" />
+    <Content Include="releases\project-cli-capabilities-3.1.0\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.1.0\project-cli-capabilities-3.1.0.zip" />
+    <Content Include="releases\project-cli-capabilities-3.1.0\project-cli-capabilities-3.1.0.zip.sha256" />
     <Content Include="requirements-ci.lock" />
     <Content Include="src\bridges\web_chat\research-response.schema.json" />
     <Content Include="src\bridges\web_chat\web-chat.ps1" />

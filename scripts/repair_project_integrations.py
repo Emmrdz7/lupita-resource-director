@@ -136,6 +136,23 @@ exit $LASTEXITCODE
         'After meaningful work persist a concise factual checkpoint through the controller MCP path. '
         'Do not paste whole transcripts, secrets, or another project context. '
         'A shadow observation is not proof of independent training or verified task success.\n')
+    rule_path = project_root / '.agents/rules/resource-director.md'
+    changes[rule_path] += (
+        '\n## Bridge advisory resources\n\n'
+        'Jev chooses ChatGPT Personal, DeepSeek or no advisor within the managed task route. '
+        'Use ChatGPT Personal for substantial nonurgent research, architecture, planning, evidence comparison and synthesis. '
+        'Use DeepSeek for independent technical reasoning, algorithms, mathematics and alternative debugging hypotheses. '
+        'Simple changes, live meetings and urgent operations stay on the fast path. '
+        'Send only the bounded redacted context of this project under its configured standing policy. '
+        'Enterprise accounts and GitLab remain retired. Do not route to bypass a refusal, permissions or account limits. '
+        'Do not manually start a second advisor for an already managed request. '
+        'A pending durable research job is pending, not completed: preserve its UUID and use this controller\'s '
+        'bridge-research get/collect command to retrieve the same report. Never resend after an uncertain result. '
+        'The assistant manages collection; the user should not prepare packets or run these commands. '
+        'Archive the complete verified delivery in the owning project, review it locally and store only a concise '
+        'evidence-linked memory checkpoint through Obsidian MCP. Report actual web mode and sources observed; '
+        'do not claim Pro, deep research, web quota or successful implementation without evidence.\n'
+    ).encode('utf-8')
     return changes
 
 

@@ -9,13 +9,13 @@ import zipfile
 
 
 REPO = Path(__file__).resolve().parents[1]
-TARGETS = {"rpminc", "personal", "station", "new-project"}
+TARGETS = {"rpminc", "personal", "station", "tcna", "new-project"}
 
 
 def verify(target: str) -> dict:
     if target not in TARGETS:
         raise ValueError("unsupported target")
-    release = REPO / "releases/project-cli-capabilities-3.0.0"
+    release = REPO / "releases/project-cli-capabilities-3.1.0"
     manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
     archive = release / manifest["artifact"]
     actual = hashlib.sha256(archive.read_bytes()).hexdigest()

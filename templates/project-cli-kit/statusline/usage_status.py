@@ -102,11 +102,14 @@ def bridge_snapshot(root: Path = BRIDGE_ROOT) -> dict[str, Any]:
                 spec.loader.exec_module(module)
                 result = module.snapshot(Path(root))
                 if isinstance(result, dict):
+                    result['transport_health'] = load_json(Path(root) / 'runtime/transport-health.json')
                     return result
         except Exception:
             # A metadata collector must never take down the interactive prompt.
             pass
-    return load_json(Path(root) / "runtime" / "usage-status.json")
+    result = load_json(Path(root) / "runtime" / "usage-status.json")
+    result['transport_health'] = load_json(Path(root) / 'runtime/transport-health.json')
+    return result
 
 
 def number(value: Any) -> float | None:
@@ -379,6 +382,16 @@ def bridge_text(key: str, label: str, record: dict[str, Any], project_record: di
         submitted_text = str(submitted) if available and type(submitted) is int and submitted >= 0 else "no informado"
         completed_text = str(completed) if available and type(completed) is int and completed >= 0 else "no informado"
         parts = ["consultas enviadas: " + submitted_text, "respuestas: " + completed_text]
+        health = record.get('_transport_health', {})
+        stamp = timestamp(health.get('observed_at')) if isinstance(health, dict) else None
+        if (isinstance(health, dict) and type(health.get('schema')) is int and health['schema'] == 1
+                and health.get('status') == 'browser_access_disabled'
+                and health.get('evidence_source') == 'cua_get_state'
+                and isinstance(health.get('proof_sha256'), str)
+                and re.fullmatch('[a-f0-9]{64}', health['proof_sha256'])
+                and isinstance(health.get('observed_at'), str) and stamp is not None and now - stamp >= 0):
+            parts.append('navegador bloqueado (permiso Work)' if now - stamp <= 900
+                         else 'permiso Work pendiente de revalidar')
         if key == "deepseek" and is_stale(record, now) and (record.get("verified") is True or timestamp(record.get("observed_at")) is not None):
             parts.append("cache antigua")
         return label_text(label, color) + ": " + " | ".join(parts)
@@ -701,6 +714,7 @@ def render_footer(payload: dict[str, Any], usage: dict[str, Any], cache: dict[st
             # Query counts belong to this CLI; quotas remain account-level.
             record = {**record, **{name: counter[name] for name in (
                 "requests_submitted", "responses_completed", "counter_status") if name in counter}}
+        record = {**record, '_transport_health': bridge.get('transport_health', {})}
         cells.append(bridge_text(key, label, record, project_record, now, color, compact=True))
     width = payload.get("terminal_width")
     width = width if type(width) is int and width > 30 else 200

@@ -280,6 +280,13 @@ def _build_parser() -> argparse.ArgumentParser:
     for name in ("memory-status", "memory-sync", "director-status"):
         command = sub.add_parser(name)
         command.add_argument("--project", required=True)
+    research = sub.add_parser('bridge-research', help='Scoped durable web research; collect never resends')
+    research.add_argument('action', choices=('submit', 'send', 'commit', 'collect', 'get', 'archive'))
+    research.add_argument('--project', required=True)
+    research.add_argument('--request-id')
+    research.add_argument('--packet', type=Path)
+    research.add_argument('--preparation-sha256')
+    research.add_argument('--include-report', action='store_true')
     logs = sub.add_parser("logs")
     logs.add_argument("--layer", choices=("cli", "pool", "bridge", "jev", "programmatic",
                                            "worker", "obsidian", "frontdoor", "verification"))
@@ -746,7 +753,44 @@ def _run_managed_do(args: argparse.Namespace, *, as_json: bool, headless_worker:
               + str(selected.get("model", "unknown")) + " | esfuerzo "
               + str(selected.get("effort", "unknown")), flush=True)
     from .director_advice import prepare_advice
+    bridge_choice = packet.route.get('jev', {}).get('bridge', {})
+    if not as_json and bridge_choice.get('status') == 'selected':
+        print('ASESORIA BRIDGE: JEV eligio ' + str(bridge_choice.get('choice'))
+              + ' | consulta con contexto de este proyecto', flush=True)
     prepare_advice(packet, execution_budget=args._execution_budget)
+    if not as_json and bridge_choice.get('status') == 'selected':
+        print('ASESORIA BRIDGE: ' + str(packet.advice.get('status', 'unknown'))
+              + ' | ' + str(packet.advice.get('reason', 'unknown'))
+              + (' | adjunta al trabajador' if packet.advice.get('attached') else '')
+              + (' | solicitud ' + str(packet.advice['request_id']) if packet.advice.get('request_id') else ''), flush=True)
+    if packet.advice.get('workflow') == 'durable_research' and packet.advice.get('status') in {'pending', 'unknown_effect', 'existing'}:
+        # A remote research job can outlive this foreground turn. Do not pay a
+        # duplicate local research worker while its same UUID is awaiting collection.
+        identity = packet.advice.get('request_id')
+        pending_action = packet.advice.get('pending_action') or {}
+        next_action = 'collect'
+        next_suffix = ''
+        if (packet.advice.get('broker_status') == 'prepared'
+                and pending_action.get('kind') == 'commit_prepared_request'
+                and re.fullmatch('[a-f0-9]{64}', str(pending_action.get('preparation_sha256', '')))):
+            next_action = 'commit'
+            next_suffix = ' --preparation-sha256 ' + pending_action['preparation_sha256']
+        elif packet.advice.get('status') == 'unknown_effect':
+            next_action = 'get'
+        final_text = ('Investigacion Bridge pendiente; solicitud ' + str(identity)
+                      + '. La CLI queda libre. Continuacion: bridge-research ' + next_action + ' --project '
+                      + packet.project + ' --request-id ' + str(identity) + next_suffix
+                      + '. No se reenviara automaticamente.')
+        payload = {'state': 'PENDING_RESEARCH', 'exit_code': 0, 'packet_id': packet.packet_id,
+                   'request_id': packet.request_id, 'project': packet.project,
+                   'final_text': final_text, 'verification': {'status': 'not_verified'},
+                   'bridge': {k:v for k,v in packet.advice.items() if k != 'advice'},
+                   'route': packet.route, 'local_worker_started': False}
+        if as_json:
+            _print_json(payload)
+        else:
+            print(final_text, flush=True)
+        return 0
 
     # A delivered Bridge plan replaces the extra paid planner, while the local
     # executor and independent acceptance checks remain mandatory.
@@ -862,6 +906,11 @@ def main(arguments: list[str] | None = None) -> int:
         from .service_telemetry import active_correlation, record as audit, recent as recent_events, safe_token
         audit("cli", "command_started", correlation_id=active_correlation(),
               operation=safe_token(args.command))
+        if args.command == 'bridge-research':
+            from .bridge_research import main_action
+            payload = main_action(args)
+            _print_json(payload)
+            return 0
         if args.command == "logs":
             correlation = safe_token(args.request_id) if args.request_id else None
             payload = recent_events(limit=args.limit, layer=args.layer,

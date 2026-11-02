@@ -27,7 +27,8 @@ class MasterBridgeTests(unittest.TestCase):
         bridge.mkdir()
         source = Path(__file__).resolve().parents[1] / "src" / "bridges" / "web_chat"
         names = ("legacy_hold_resolutions.py", "web_chat_targets.py", "web_chat_bridge.py",
-                 "web_chat_worker.py", "worker-response.schema.json")
+                 "web_chat_worker.py", "worker-response.schema.json",
+                 'browser_transport.py', 'browser_app_server.py', 'browser_account_menu.py', 'browser_source.py', 'browser_receipts.py', 'browser_diagnostics.py', 'transport_health.py')
         entries = []
         for name in names:
             shutil.copyfile(source / name, bridge / name)

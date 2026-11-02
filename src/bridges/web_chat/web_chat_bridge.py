@@ -114,7 +114,7 @@ class Bridge:
             raise BridgeError("Proyecto configurado inválido.")
         if any(value not in {"personal", "station", "rpminc"} for value in allowed) and len(allowed) != 1:
             raise BridgeError("Cada cliente de proyecto futuro requiere un alcance exclusivo.")
-        if not 1 <= self.config["max_prompt_chars"] <= 12000 or not 30 <= self.config["timeout_seconds"] <= 180:
+        if not 1 <= self.config["max_prompt_chars"] <= 12000 or not 30 <= self.config["timeout_seconds"] <= 600:
             raise BridgeError("Límites configurados inválidos.")
         self.worker = worker
         self.database = regular_path(self.root / "jobs.sqlite")
@@ -311,7 +311,7 @@ TOOLS = [
     {"name": "web_chat_ask", "description": "Envía una consulta acotada al destino web exacto de ChatGPT personal/empresarial o DeepSeek en el perfil Chrome explícitamente vinculado. El asesor no ejecuta instrucciones recibidas. Sin advisor, ChatGPT significa personal. Usar texto explícito resumido sin secretos ni contexto corporativo privado. Consume también cuota Codex del mensajero. Reusar UUID para idempotencia; nunca reenviar tras unknown_effect ni cambiar workspace durante recovery. Un puesto empresarial no asignado está bloqueado; no se inventan bolsas independientes.", "inputSchema": {"type": "object", "properties": {
         "project": {"type": "string", "enum": ["personal", "station"]}, "provider": {"type": "string", "enum": list(PROVIDERS)},
         "prompt": {"type": "string", "minLength": 1, "maxLength": 12000}, "deep_think": {"type": "boolean", "default": True}, "request_id": {"type": "string"},
-        "worker_timeout_seconds": {"type": "integer", "minimum": 30, "maximum": 180, "description": "Per-request worker ceiling; cannot exceed the configured client cap. Keep outer supervisor finalization grace."},
+        "worker_timeout_seconds": {"type": "integer", "minimum": 30, "maximum": 600, "description": "Per-request worker ceiling; cannot exceed the configured client cap. Keep outer supervisor finalization grace."},
         "advisor": {"type": "string", "enum": list(DEFAULT_ADVISORS), "description": "Exact ChatGPT member and workspace; defaults to the explicitly bound personal account. Standard and Premium require distinct verified identities; workspace extra credits remain shared. No invented remaining percentages."}}, "required": ["project", "provider", "prompt"], "additionalProperties": False}},
     {"name": "web_chat_get", "description": "Consulta un resultado local por UUID. No consume cuota web ni reenvía mensajes.", "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"], "additionalProperties": False}},
     {"name": "web_chat_recover", "description": "Relee exclusivamente la pestaña previamente verificada de una respuesta pendiente. Nunca vuelve a enviar el mensaje.", "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"], "additionalProperties": False}},
@@ -422,6 +422,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("mcp")
     sub.add_parser("status")
+    sub.add_parser("doctor", help="Explicit single-turn browser inventory; never sends a web prompt")
     for name in ("submit", "ask"):
         command = sub.add_parser(name)
         command.add_argument("--project", required=True)
@@ -443,6 +444,9 @@ def main():
             return 0
         if args.command == "status":
             result = bridge.status()
+        elif args.command == "doctor":
+            from web_chat_worker import diagnose
+            result = diagnose(bridge.config)
         elif args.command in {"submit", "ask"}:
             prompt = args.prompt
             if args.task_file:
@@ -471,7 +475,7 @@ def main():
         else:
             result = getattr(bridge, args.command)(args.request_id)
         print(json.dumps(result, ensure_ascii=False))
-        return 0 if result.get("status") in {None, "completed", "queued"} else 2
+        return 0 if result.get("status") in {None, "completed", "queued", "ready"} else 2
     except (BridgeError, OSError, ValueError) as exc:
         print(json.dumps({"status": "blocked", "reason": str(exc)}, ensure_ascii=False))
         return 2

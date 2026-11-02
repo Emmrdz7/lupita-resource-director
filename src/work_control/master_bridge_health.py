@@ -17,7 +17,8 @@ from .master_bridge import (ADVISORS, _bridge_root, _desktop_cua_overrides,
 from .master_bridge_runner import StdioClient, thread_metadata_probe
 
 _REQUIRED = ("legacy_hold_resolutions.py", "web_chat_targets.py", "web_chat_bridge.py",
-             "web_chat_worker.py", "worker-response.schema.json")
+             "web_chat_worker.py", "worker-response.schema.json",
+             'browser_transport.py', 'browser_app_server.py', 'browser_account_menu.py', 'browser_source.py', 'browser_receipts.py', 'browser_diagnostics.py', 'transport_health.py')
 
 
 def _integrity(shared: Path) -> bool:

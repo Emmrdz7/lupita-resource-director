@@ -18,8 +18,18 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 from uuid import UUID
-from web_chat_targets import (TargetError, account_identity, account_menu_code, account_menu_read,
+from web_chat_targets import (TargetError, account_identity, account_menu_code as legacy_account_menu_code, account_menu_read as legacy_account_menu_read,
                              control_identity, selected_account, target_for, visible_menu_names)
+from browser_account_menu import account_menu_code, account_menu_read as _new_account_menu_read
+from browser_source import normalize_result_source, SourceClaimError
+from browser_receipts import response_from_state as _receipt_response, terminal_control as _receipt_terminal
+from browser_diagnostics import account_navigation_prompt
+
+
+def account_menu_read(code, target):
+    return _new_account_menu_read(code, target, legacy_account_menu_read)
+
+
 try:
     import tomllib
 except ImportError:  # Older Python retains the functioning default courier.
@@ -41,7 +51,7 @@ STATUSES = {"completed", "blocked", "needs_user_auth", "rate_limited", "pending"
 RUNNER_PATH = Path(r"C:\AI-Control\projects\personal\src\work_control\process_runner.py")
 MAX_CHARS = 12000
 MAX_OBSERVATIONS = 12
-MAX_CALLS = 32
+MAX_CALLS = 40
 KEEP_PLUGINS = {"chrome@openai-bundled", "unified-computer-use@openai-bundled"}
 AUXILIARY_MCP = {"node_repl", "openaiDeveloperDocs", "work_memory"}
 
@@ -152,10 +162,10 @@ def validate_input(request: dict, config: dict) -> tuple[dict, dict]:
     if request["provider"] == "chatgpt" and (not target.get("expected_email") or not target.get("account_menus")):
         raise WorkerError("Falta verificar el menú visible del usuario ChatGPT exacto; no se enviará ninguna consulta.")
     timeout = request.get("timeout_seconds", config.get("timeout_seconds", 180))
-    if type(timeout) is not int or not 1 <= timeout <= 180:
-        raise WorkerError("El límite debe estar entre 1 y 180 segundos.")
+    if type(timeout) is not int or not 1 <= timeout <= 600:
+        raise WorkerError("El límite debe estar entre 1 y 600 segundos.")
     configured_timeout = config.get("timeout_seconds", 180)
-    if type(configured_timeout) is not int or not 30 <= configured_timeout <= 180 or timeout > configured_timeout:
+    if type(configured_timeout) is not int or not 30 <= configured_timeout <= 600 or timeout > configured_timeout:
         raise WorkerError("El límite solicitado no puede ampliar el tope del worker configurado.")
     prompt = request.get("prompt")
     limit = config.get("max_prompt_chars", MAX_CHARS)
@@ -219,6 +229,10 @@ def inventory_browser(call: dict, binding: dict) -> dict:
     objects = ([structured] if isinstance(structured, dict) else []) + list(json_objects(call_text(call)))
     matches = {}
     for obj in objects:
+        errors = obj.get('errors', []) if isinstance(obj, dict) else []
+        if isinstance(errors, list) and any('local browser use is disabled' in str(error).casefold() for error in errors):
+            raise WorkerError('El uso local del navegador está deshabilitado en Work settings para el mensajero.',
+                              rejection={'guard': 'browser_access_disabled'})
         for browser in obj.get("browsers", []) if isinstance(obj, dict) else []:
             if not isinstance(browser, dict) or browser.get("type") != "extension" or browser.get("family") != "chrome":
                 continue
@@ -232,6 +246,40 @@ def inventory_browser(call: dict, binding: dict) -> dict:
     if len(matches) != 1:
         raise WorkerError("No hay un único navegador conectado con el perfil y extensión configurados.")
     return next(iter(matches.values()))
+
+
+def inventory_only_trace(events: list[dict]) -> bool:
+    """Prove no browser action was attempted; absence of a send flag is not proof."""
+    calls = [e.get('item', {}) for e in events if e.get('item', {}).get('type') == 'mcp_tool_call']
+    completed = [e.get('item', {}) for e in events if e.get('type') == 'item.completed'
+                 and e.get('item', {}).get('type') == 'mcp_tool_call']
+    permitted = {None, 'mcp_tool_call', 'reasoning', 'agent_message'}
+    return bool(completed) and all(e.get('item', {}).get('type') in permitted for e in events) and all(item.get('server') == 'cua_repl' and item.get('tool') == 'js'
+        and str(item.get('arguments', {}).get('code', '')).strip() == 'await cua.getState();'
+        for item in calls) and all(item.get('status') == 'completed' and not item.get('error')
+            and isinstance(item.get('result'), dict) and not item['result'].get('isError') for item in completed)
+
+
+def record_inventory_health(events: list[dict], binding: dict, config: dict) -> None:
+    """Cache actual inventory prerequisites without saving tabs or browser text."""
+    first = next((e.get('item', {}) for e in events if e.get('type') == 'item.completed'
+        and e.get('item', {}).get('type') == 'mcp_tool_call'), None)
+    if (not first or first.get('server') != 'cua_repl' or first.get('tool') != 'js'
+        or str(first.get('arguments', {}).get('code', '')).strip() != 'await cua.getState();'
+        or first.get('error') or first.get('status') != 'completed'
+        or not isinstance(first.get('result'), dict) or first['result'].get('isError')):
+        return
+    try:
+        inventory_browser(first, binding)
+        status = 'ready'
+    except WorkerError as exc:
+        if not exc.rejection or exc.rejection.get('guard') != 'browser_access_disabled':
+            return
+        status = 'browser_access_disabled'
+    from transport_health import record_transport_health
+    runtime_root = Path(config.get('runtime_dir', Path(__file__).parent/'runtime'/'worker')).parent
+    record_transport_health(runtime_root, status=status,
+        proof_sha256=digest(json.dumps(first['result'], ensure_ascii=False, sort_keys=True)))
 
 
 def state_observations(text: str) -> list[tuple[str, str, str]]:
@@ -262,13 +310,7 @@ def visible_lines(body: str) -> list[str]:
 
 
 def response_from_state(body: str, request_id: str) -> str | None:
-    lines = visible_lines(body)
-    begin = [index for index, line in enumerate(lines) if re.fullmatch(r"BEGIN_WEB_CHAT_RESPONSE[ \t]*:[ \t]*" + re.escape(request_id) + r"[ \t]*", line)]
-    end = [index for index, line in enumerate(lines) if re.fullmatch(r"END_WEB_CHAT_RESPONSE[ \t]*:[ \t]*" + re.escape(request_id) + r"[ \t]*", line)]
-    if len(begin) != 1 or len(end) != 1 or end[0] <= begin[0]:
-        return None
-    answer = "\n".join(lines[begin[0] + 1:end[0]]).strip()
-    return answer if answer and len(answer) <= MAX_CHARS else None
+    return _receipt_response(body, request_id)
 
 
 def control_lines(body: str) -> list[str]:
@@ -281,12 +323,7 @@ def generation_active(body: str) -> bool:
 
 
 def terminal_control(body: str, request_id: str | None = None) -> str | None:
-    if request_id is not None:
-        marker = re.search(r"END_WEB_CHAT_RESPONSE[ \t]*:[ \t]*" + re.escape(request_id), body)
-        if marker is None:
-            return None
-        body = body[marker.end():]
-    return next((line for line in control_lines(body) if re.search(r"\b(?:button|tooltip)\b.*(?:\bCopy\b|Copiar|Regenerate|Regenerar|Retry|Reintentar|Read aloud|Leer en voz alta)", line, re.I)), None)
+    return _receipt_terminal(body, request_id)
 
 
 def deep_think_active(body: str) -> bool:
@@ -513,6 +550,11 @@ def validate_result(result: dict, events: list[dict], request: dict, binding: di
     if not isinstance(result, dict) or result.get("status") not in STATUSES:
         raise WorkerError("El worker no entregó un estado válido.")
     evidence = trace(events, request, binding)
+    try:
+        result, normalization = normalize_result_source(result, evidence, request, binding)
+    except SourceClaimError as exc:
+        raise WorkerError('La fuente declarada contradice la identidad observada.',
+            rejection={'guard':'source_claim_conflict','fields':exc.fields}) from exc
     source, body, status = evidence["source"], evidence["body"], result["status"]
     if result.get("source") != source:
         raise WorkerError("La fuente declarada no coincide con la pestaña y perfil observados.")
@@ -556,7 +598,7 @@ def validate_result(result: dict, events: list[dict], request: dict, binding: di
             "answer": answer if status == "completed" else "", "reason": reason, "source": source, "tab_id": source["tab_id"], "observed_at": now(),
             "usage": observed_usage(events),
             "evidence": {"verified": status == "completed", "profile_verified": True, "cua_successful_calls": evidence["calls"], "state_observations": len(evidence["observations"]),
-                         "full_state_observations": evidence["full_state_observations"],
+                         "full_state_observations": evidence["full_state_observations"], "source_normalization": normalization,
                          "request_visible": f"WEB_CHAT_REQUEST:{request['id']}" in body, "response_envelope_verified": answer is not None,
                          "terminal_control": terminal, "generation_active": generation_active(body), "deep_think_active": evidence["deepthink"],
                          "deep_think_at_submission": evidence["deepthink_at_fill"],
@@ -598,6 +640,9 @@ Use documented CUA/playwright visible UI controls. Before meaningful interaction
 After filling, click Send once. Then only observe the same tab until a complete answer. Once a named Stop/Detener control is actually observed, prefer one bounded documented locator.waitFor({{state:"hidden",timeoutMs:60000}}) followed in the same call by getAXState({{disableDiffing:true}}). Do not repeatedly poll unchanged AX diffs. Verify that fresh complete envelope and terminal control before opening the final profile menu. A loading splash permits bounded fresh observations, never a new send. Stop on rate limits, login, blockers, ambiguous submit, or deadline. A timeout or uncertain send means unknown_effect, not a retry.
 The final fresh full state must contain BOTH answer markers for the UUID in that SAME observation, a terminal answer Copy/Regenerate control, and no Stop/generating/thinking control. Never combine partial states. Return completed only then, with the visible answer text inside the envelope. pending means the same request visibly remains generating; unknown_effect means submission/response is uncertain. Sources identify the actual inventory browser/profile/extension, actual tab and actual final URL. Return schema JSON with source.provider codex-cua-extension; report profile_name null if inventory omitted it. No fabricated quotes, statuses or model identity.
 Trusted binding: {json.dumps(binding, ensure_ascii=False)}
+STANDALONE CALLS: use one operation per js call, except the documented Stop wait plus full AX pair. Never wrap creation, browser selection, nameSession or markDeliverable in nodeRepl.write. A named full DOM snapshot is the exact standalone: nodeRepl.write(await chatTab.playwright.domSnapshot());
+CHAT ADVISORY ONLY: In NEW ChatGPT mode, if Chat/Work controls are visible, select the observed Chat control before verifying account and filling. Never send project advice to Work mode, which may execute actions. Do not claim Pro, Deep Research or any model was used unless its selection is actually visible; the default visible Chat model is acceptable. Never switch modes after filling or during recovery.
+{account_navigation_prompt(request)}
 Literal request: {json.dumps(request, ensure_ascii=False)}
 send_text literal: {json.dumps(send, ensure_ascii=False)}
 """
@@ -645,6 +690,65 @@ def _atomic_json(path: Path, value: dict) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def diagnose(config: dict, *, runner=None) -> dict:
+    """Explicit recovery probe: one paid courier inventory, zero web prompts.
+
+    This is never called automatically because the framework requires a real
+    turn to verify browser access. It can clear a latched denial only with the
+    exact configured browser/profile in an actual successful getState result.
+    """
+    from browser_transport import courier_environment, desktop_cua_overrides
+    from browser_app_server import run_supervised
+    from uuid import uuid4
+    identifier = str(uuid4())
+    root = Path(config.get('runtime_dir', Path(__file__).parent/'runtime'/'worker')).parent
+    runtime = root/'transport-diagnostics'
+    runtime.mkdir(parents=True, exist_ok=True)
+    final = runtime/(identifier+'.final.json')
+    receipt = {'schema':1,'id':identifier,'status':'blocked','model_started':False,
+        'web_prompts_sent':0,'browser_actions_attempted':False,'observed_at':now()}
+    try:
+        environment = courier_environment(config)
+        model = config.get('courier_model')
+        if not isinstance(model,str) or not re.fullmatch(r'[a-z][a-z0-9._-]{1,80}',model):
+            raise WorkerError('El diagnóstico requiere un courier_model explícito y disponible')
+        args = build_argv(config.get('codex_path') or resolve_codex(),runtime,final,
+            config_file=Path(environment['CODEX_HOME'])/'config.toml')
+        args[-1:-1] = [*desktop_cua_overrides(),'-m',model]
+        prompt = ('Use only mcp__cua_repl.js. This is an explicitly requested READ-ONLY transport diagnostic. '
+            'First and ONLY tool call must be exactly: await cua.getState(); '
+            'Do not select a browser, open a tab, inspect an account, type, click or send anything. '
+            'After that single inventory call, return JSON status blocked, answer empty, '
+            'reason inventory diagnostic completed, source null and observed_at current timestamp. '
+            'Use no other tools. The local validator reads the real inventory independently.')
+        process = (runner or run_supervised)(args,cwd=str(runtime),env=environment,stdin_text=prompt,timeout=90)
+        events = parse_events(process.stdout)
+        metadata = next((e for e in reversed(events) if e.get('type')=='bridge.runner'),{})
+        receipt.update(model_started=metadata.get('model_started') is True,
+            courier_model=model,courier_usage=observed_usage(events),exit_code=process.returncode)
+        completed = [e for e in events if e.get('type')=='item.completed'
+            and e.get('item',{}).get('type')=='mcp_tool_call']
+        inventory_only = inventory_only_trace(events)
+        if receipt['model_started'] and not inventory_only:
+            receipt.update(web_prompts_sent=None, browser_actions_attempted=None)
+        if process.returncode or len(completed)!=1 or not inventory_only:
+            raise WorkerError('El diagnóstico no produjo un único inventario completo verificable')
+        first = completed[0]['item']
+        record_inventory_health(events,config.get('binding',{}),config)
+        try:
+            inventory_browser(first,config.get('binding',{}))
+            receipt.update(status='ready',reason='Perfil Chrome vinculado disponible; identidad web aún no comprobada')
+        except WorkerError as exc:
+            receipt.update(reason=str(exc),reason_code=(exc.rejection or {}).get('guard','profile_unavailable'))
+        receipt['proof_sha256'] = digest(json.dumps(first['result'],ensure_ascii=False,sort_keys=True))
+    except (OSError,ValueError) as exc:
+        receipt.update(reason=str(exc)[:400])
+    finally:
+        final.unlink(missing_ok=True)
+    _atomic_json(runtime/(identifier+'.json'),receipt)
+    return receipt
+
+
 def run(request: dict, config: dict, *, runner=None) -> dict:
     """Submit at most once per UUID; an explicit tab_id allows observation only."""
     original = request if isinstance(request, dict) else {}
@@ -679,10 +783,25 @@ def run(request: dict, config: dict, *, runner=None) -> dict:
         descriptor, name = tempfile.mkstemp(prefix="final-", suffix=".json", dir=runtime)
         os.close(descriptor)
         final = Path(name)
+        environment = os.environ.copy()
         argv = build_argv(config.get("codex_path") or resolve_codex(), runtime, final)
-        supervised = runner or load_runner(config.get("runner_path", RUNNER_PATH))
+        supervised = runner
+        if supervised is None:
+            from browser_transport import courier_environment, desktop_cua_overrides
+            from browser_app_server import run_supervised
+            environment = courier_environment(config, environment)
+            argv = build_argv(config.get("codex_path") or resolve_codex(), runtime, final,
+                config_file=Path(environment['CODEX_HOME'])/'config.toml')
+            additions = desktop_cua_overrides()
+            model = config.get('courier_model')
+            if model is not None:
+                if not isinstance(model, str) or not re.fullmatch(r'[a-z][a-z0-9._-]{1,80}', model):
+                    raise WorkerError('Modelo del mensajero inválido')
+                additions += ['-m', model]
+            argv[-1:-1] = additions
+            supervised = run_supervised
         launched = True
-        process = supervised(argv, cwd=str(runtime), env=os.environ.copy(), stdin_text=prompt_for(request, binding), timeout=request["timeout_seconds"])
+        process = supervised(argv, cwd=str(runtime), env=environment, stdin_text=prompt_for(request, binding), timeout=request["timeout_seconds"])
         stdout, stderr = process.stdout, process.stderr
         process_code, final_bytes = process.returncode, final.stat().st_size
         if process_code != 0:
@@ -714,6 +833,9 @@ def run(request: dict, config: dict, *, runner=None) -> dict:
             except WorkerError as trace_error:
                 if rejection_diagnostics is None:
                     rejection_diagnostics=trace_error.rejection
+                if inventory_only_trace(events):
+                    result.update(status='blocked', reason=str(trace_error))
+                    result.setdefault('evidence', {})['blocked_before_browser_actions'] = True
     finally:
         if launched:
             try:
@@ -728,7 +850,20 @@ def run(request: dict, config: dict, *, runner=None) -> dict:
                     "observed_tool_events": None, "trace_parseable": False}
             if rejection_diagnostics is not None:
                 diagnostics['guard_rejection']=rejection_diagnostics
+            runner_meta = next((e for e in reversed(events) if e.get('type') == 'bridge.runner'), {}) if diagnostics['trace_parseable'] else {}
+            if runner_meta:
+                diagnostics.update(courier_transport=runner_meta.get('transport'),
+                    courier_model_started=runner_meta.get('model_started'), courier_cleanup=runner_meta.get('cleanup'),
+                    courier_cua_status=runner_meta.get('cua_status'))
+                if runner_meta.get('model_started') is False:
+                    result.update(status='blocked', reason='El transporte no inició un turno de modelo ni acciones del navegador')
+                    result.setdefault('evidence', {})['blocked_before_model_turn'] = True
             result["diagnostics"] = diagnostics
+            if diagnostics['trace_parseable']:
+                try:
+                    record_inventory_health(events, binding, config)
+                except (OSError, ValueError):
+                    pass  # A telemetry write must not change a recorded browser effect.
         if launched and (stdout or stderr) and config.get("retain_debug_trace") is True:
             descriptor, name = tempfile.mkstemp(prefix="debug-" + request["id"] + "-", suffix=".jsonl", dir=runtime)
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:

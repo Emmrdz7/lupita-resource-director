@@ -123,8 +123,10 @@ def prepare_bridge(workspace_root: Path, shared_root: Path, *, private_root: Pat
 
 def _installed_broker(root: Path) -> tuple[Any, Any]:
     """Import verified installed code without creating shared bytecode files."""
-    required = ("legacy_hold_resolutions.py", "web_chat_targets.py", "web_chat_bridge.py",
-                "web_chat_worker.py", "worker-response.schema.json")
+    required = ("legacy_hold_resolutions.py", "web_chat_targets.py",
+                "browser_transport.py", "browser_app_server.py", "browser_account_menu.py",
+                "browser_source.py", "browser_receipts.py", "browser_diagnostics.py", "transport_health.py",
+                "web_chat_bridge.py", "web_chat_worker.py", "worker-response.schema.json")
     manifest = _json(root / "manifest.json", 262144)
     entries = manifest.get("files", [])
     hashes = {row.get("path"): row.get("sha256") for row in entries if isinstance(row, dict)}
@@ -140,7 +142,7 @@ def _installed_broker(root: Path) -> tuple[Any, Any]:
             loaded = []
             for filename in required[:-1]:
                 name = filename.removesuffix(".py")
-                module_name = name if name in {"legacy_hold_resolutions", "web_chat_targets"} else "_master_installed_" + name
+                module_name = name if name in {"legacy_hold_resolutions", "web_chat_targets", "transport_health"} or name.startswith("browser_") else "_master_installed_" + name
                 existing = sys.modules.get(module_name)
                 if existing is not None:
                     existing_path = Path(existing.__file__)
@@ -159,50 +161,18 @@ def _installed_broker(root: Path) -> tuple[Any, Any]:
                     sys.modules.pop(module_name, None)
                     raise
                 loaded.append(module)
-            return loaded[2], loaded[3]
+            return loaded[-2], loaded[-1]
         finally:
             sys.dont_write_bytecode, sys.path[:] = prior_bytecode, prior_path
 
 
 def _desktop_cua_overrides() -> list[str]:
-    """Expose the existing desktop browser transport in a selected Codex home.
-
-    Account homes deliberately do not contain the desktop plugin registry.  The
-    courier's auth home remains selected; the MCP child uses the app's already
-    installed browser runtime and pipe metadata, read without modification.
-    """
-    plugin_root = Path.home() / ".codex" / "plugins" / "cache" / "openai-bundled" / "unified-computer-use"
-    candidates = list(_regular(plugin_root).glob("*/.mcp.json"))
-    if not candidates:
-        raise ConfigError("No está disponible el transporte CUA instalado del escritorio")
-    spec = _json(max(candidates, key=lambda path: path.stat().st_mtime_ns))
-    server = spec.get("mcpServers", {}).get("cua_repl")
-    if not isinstance(server, dict) or server.get("enabled") is not True:
-        raise ConfigError("El transporte CUA del escritorio no está habilitado")
-    command = server.get("command")
-    arguments = server.get("args")
-    if (not isinstance(command, str) or not isinstance(arguments, list) or len(arguments) != 1
-            or not isinstance(arguments[0], str) or not _regular(Path(command)).is_file()
-            or not _regular(Path(arguments[0])).is_file()):
-        raise ConfigError("El ejecutable CUA instalado no está disponible")
-    values = {key: server[key] for key in
-        ("command", "args", "enabled", "enabled_tools", "startup_timeout_sec", "env_vars", "omit_tools_from") if key in server}
-    js_options = server.get("tools", {}).get("js", {})
-    if isinstance(js_options, dict) and "output_token_limit" in js_options:
-        limit = js_options["output_token_limit"]
-        if type(limit) is not int or not 1000 <= limit <= 100000:
-            raise ConfigError("El límite de salida CUA instalado no es válido")
-        values["tools.js.output_token_limit"] = limit
-    env = server.get("env", {})
-    if not isinstance(env, dict) or any(not isinstance(key, str) or not isinstance(value, str)
-            for key, value in env.items()):
-        raise ConfigError("El entorno CUA instalado no es válido")
-    for key, value in env.items():
-        if not re.fullmatch(r"(?:NODE_REPL_[A-Z_]+|SKY_CUA_[A-Z_]+|BROWSER_USE_[A-Z_]+|CUA_REPL_[A-Z_]+|CODEX_HOME|CODEX_CLI_PATH)", key):
-            raise ConfigError("El entorno CUA requiere revisar un campo no reconocido")
-        values["env." + key] = value
-    return [item for key, value in values.items() for item in
-        ("-c", "mcp_servers.cua_repl." + key + "=" + json.dumps(value, ensure_ascii=False))]
+    """Keep the installed official descriptor, including its access shim."""
+    from bridges.web_chat.browser_transport import desktop_cua_overrides, TransportError
+    try:
+        return desktop_cua_overrides()
+    except (TransportError, OSError, ValueError) as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 class MasterBridge:

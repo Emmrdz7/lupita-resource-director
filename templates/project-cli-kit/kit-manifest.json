@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.0.0",
-  "base_release": "project-cli-capabilities-3.0.0",
+  "template_version": "3.1.0",
+  "base_release": "project-cli-capabilities-3.1.0",
   "native_execution_guard_required": true,
   "context_payloads": [],
   "files": [
@@ -31,7 +31,7 @@
     },
     {
       "path": "statusline/usage_status.py",
-      "sha256": "13ee68a413f4ba5ab349818e5eca483d188828d603e2473feb9428d53398a681"
+      "sha256": "f3e05ae5115a19ed1dd17bda0729d23fdc9bd9031a46235e3f0244650552f76d"
     },
     {
       "path": "statusline/footer_cache_refresh.py",
@@ -55,7 +55,11 @@
     },
     {
       "path": "src/work_control/bridge_director.py",
-      "sha256": "1627dd7f8daf7a8416419b27fabed3f80484d1aaae44bd95625f07dc7764e9e7"
+      "sha256": "97ffb60ed9c83e56fcf86e15ed08632d563b7e5c8fc78b2bf4b2ebd332b233de"
+    },
+    {
+      "path": "src/work_control/bridge_research.py",
+      "sha256": "3630b28e563fa7785fb4a48f76a6a93a6d0abba9dc1dbe5a48fc2ce3ae30fd56"
     },
     {
       "path": "src/work_control/broker.py",
@@ -67,7 +71,7 @@
     },
     {
       "path": "src/work_control/cli.py",
-      "sha256": "54b01a5b01690269324fbdb79f3d605b14d7a9669b8390f7969d7f022d1fc655"
+      "sha256": "9e59acbf8122484037ec03ed9ce3437d8107ede162641a1d7c83dbe56df09860"
     },
     {
       "path": "src/work_control/codex_accounts.py",
@@ -79,7 +83,7 @@
     },
     {
       "path": "src/work_control/director_advice.py",
-      "sha256": "c52cb8e861e275b9d210747246365fe733655186f05db5b7c9f3026951f6d1da"
+      "sha256": "d9f64f9ca36f004a679574c911319e41a589588dee1f8b082af6c59ed0704d32"
     },
     {
       "path": "src/work_control/doctor.py",
@@ -95,7 +99,7 @@
     },
     {
       "path": "src/work_control/frontdoor_dispatch.py",
-      "sha256": "b93f816bb4b1d867fbfed0335b7cdde631aa10649fa8baf294a9bb9d8ff3661b"
+      "sha256": "4efacb128453e401eda0933de1d9493cced30388c0cc694626759ff37cfdeabb"
     },
     {
       "path": "src/work_control/global_resources.py",
@@ -111,7 +115,7 @@
     },
     {
       "path": "src/work_control/jev_director.py",
-      "sha256": "91a1689fab317447be00b15b516c781b8eeedc0d44bdbc71c13cbe0c0d603f1b"
+      "sha256": "4a0f9f90ec3e82a98ccc4996b62ffea53187a12ddd1d5d09c00975a8f85ce740"
     },
     {
       "path": "src/work_control/jev_evaluation.py",

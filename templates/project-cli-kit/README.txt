@@ -1,4 +1,4 @@
-Reusable project CLI factory and updater, version 3.0.0
+Reusable project CLI factory and updater, version 3.1.0
 
 This kit creates a new, private CLI from a sealed controller with the shared
 owner resource director, three Codex member pools, Jev guards and bounded

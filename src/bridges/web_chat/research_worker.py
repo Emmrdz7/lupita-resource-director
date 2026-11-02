@@ -2292,6 +2292,10 @@ def preflight_prompt(request, binding, phase):
     if request["provider"] == "chatgpt":
         account = f"""
 ACCOUNT GATE: exact email {target['expected_email']}, exact workspace {json.dumps(target['workspace_name'],ensure_ascii=False)}.
+ADVISORY SURFACE: In PREPARE, if the current page exposes Chat/Work controls, select the actually observed Chat control
+before inspecting account or filling. Work may execute actions and must not receive an advisory dossier. In COMMIT or
+OBSERVE, never switch the surface; if Work is active, return blocked and preserve the same request without sending.
+Use the actual visible model. Subscription, project text or a prior receipt never proves that Pro is selected.
 Open only the observed profile button and configured account submenu. Obtain full DOM, then use ONLY the matching exact receipt below.
 {chr(10).join(account_menu_code(name) for name in target['account_menus'])}
 The unique checked row must be the desired workspace beneath its preceding exact email heading. Focus is not selection.
@@ -2673,14 +2677,39 @@ def run(request: dict, config: dict, *, phase="send", runner=None) -> dict:
             if merged != resume:
                 resume = merged
                 _atomic_json(runtime / (identity + ".resume.json"), resume)
+        environment = os.environ.copy()
+        selected_config = None
+        if runner is None:
+            from browser_transport import courier_environment, desktop_cua_overrides
+            environment = courier_environment(config, environment)
+            selected_config = Path(environment['CODEX_HOME'])/'config.toml'
         argv = research_argv(config.get("codex_path") or resolve_codex(), runtime, final,
-                             resume=resume if phase in {"observe", "confirm_plan", "commit"} else None)
+                             resume=resume if phase in {"observe", "confirm_plan", "commit"} else None,
+                             config_file=selected_config)
+        if runner is None:
+            extras = desktop_cua_overrides()
+            model = config.get('courier_model')
+            if model is not None:
+                if not isinstance(model, str) or not re.fullmatch(r'[a-z][a-z0-9._-]{1,80}', model):
+                    raise WorkerError('Modelo del mensajero inválido')
+                extras += ['-m', model]
+            argv[-1:-1] = extras
         launched = True
         prompt_request = dict(request, _retained_plan_text=plan["plan_text"]) if phase == "confirm_plan" else request
-        options = dict(cwd=str(runtime), env=os.environ.copy(), stdin_text=research_prompt(prompt_request, binding, request["phase"]),
+        options = dict(cwd=str(runtime), env=environment, stdin_text=research_prompt(prompt_request, binding, request["phase"]),
                        timeout=request["timeout_seconds"])
         if runner is None:
-            process = _streamed_run(argv, **options, event_path=event_path, error_path=error_path, on_event=checkpoint)
+            from browser_app_server import run_supervised
+            def persist_checkpoint(observed_events):
+                with event_path.open('w', encoding='utf-8') as handle:
+                    for event in observed_events:
+                        handle.write(json.dumps(event, ensure_ascii=False)+'\n')
+                    handle.flush(); os.fsync(handle.fileno())
+                checkpoint(observed_events)
+            process = run_supervised(argv, **options, on_event=persist_checkpoint)
+            event_path.write_text(process.stdout, encoding='utf-8')
+            error_path.write_text(process.stderr or '', encoding='utf-8')
+            checkpoint(parse_events(process.stdout))
         else:
             # Offline injected runners must provide the same real JSONL interface.
             process = runner(argv, **options)
