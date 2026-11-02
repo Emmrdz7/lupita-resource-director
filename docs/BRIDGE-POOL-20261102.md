@@ -186,8 +186,26 @@ A real Jev routing-only decision (`4063eb1eedda4ec881c3cdda367f3af1`)
 respected the denial, selected no unavailable advisor and preserved programmatic
 Shadow. This proves the availability guard, not the full advisor-to-worker path.
 
-The user was asked to check ChatGPT desktop Settings > Computer Use > Chrome.
-After a legitimate permission change, run one explicit inventory-only recheck:
+### Correction after the user could not find the setting
+
+The earlier instruction to enable a Chrome toggle was not a demonstrated fix.
+The [official extension documentation](https://learn.chatgpt.com/docs/chrome-extension)
+says the toggle controls visibility in the mention menu; Manage controls website
+permissions. Neither is documented as granting a separately launched app-server
+access to the desktop browser. The [Browser documentation](https://learn.chatgpt.com/docs/browser)
+also distinguishes desktop browser support from CLI/IDE. The current courier
+creates its own app-server/thread; inventory is denied in that execution context.
+The error alone does not prove that the user disabled any visible setting.
+
+Do not ask the user to search for that toggle again, change permission bits,
+remove the official shim, or perform paid probes without new evidence. First
+establish a supported desktop integration/authorization path. A screenshot or
+app update by itself is not acceptance. The active desktop package was
+OpenAI.Codex 26.1027.3384.0 running ChatGPT.exe; a separate older
+OpenAI.ChatGPT-Desktop 1.2026.190.0 was installed but not running.
+
+Only after the supported execution/authorization issue is addressed, run one
+explicit inventory-only recheck:
 
 ```powershell
 powershell -NoProfile -File C:\AI-Control\web-chat-bridge\web-chat.ps1 --config C:\AI-Control\web-chat-bridge\tcna.json doctor
