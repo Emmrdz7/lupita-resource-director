@@ -15,7 +15,7 @@ OUTPUT = REPO / "releases" / NAME
 ROOT_FILES = (
     "README.txt", "kit-manifest.json", "provision_project.py", "upgrade_existing.py",
     "memory_initialize.py", "project_director_hook.py", "research_templates.py",
-    "runtime_templates.py", "build_kit_manifest.py",
+    "runtime_templates.py", "build_kit_manifest.py", "statusline_dispatcher.py",
 )
 FOLDERS = ("src/work_control", "chat/session-runtime", "statusline")
 
@@ -54,7 +54,7 @@ def build() -> dict:
                                   "sha256": hashlib.sha256(data).hexdigest()})
     result = {"schema": 1, "release": NAME, "artifact": archive.name,
               "artifact_sha256": digest(archive),
-              "targets": ["rpminc", "personal", "station", "new-project"],
+              "targets": ["rpminc", "personal", "station", "tcna", "new-project"],
               "excluded_targets": ["TRR"], "context_payloads": [],
               "capabilities": ["shared-resource-pool", "bridge", "jev-director",
                                "programmatic-shadow", "layer-telemetry", "obsidian-context"],

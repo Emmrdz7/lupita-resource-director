@@ -42,7 +42,7 @@ def path_key(value):
     except (OSError,ValueError):
         return None
 
-def future_target(payload,root=ROOT):
+def future_target(payload,root=ROOT,*,allow_existing=False):
     """Own registry + sealed binding + exact workspace, no CWD-only guessing."""
     if not isinstance(payload,dict):
         return None
@@ -67,7 +67,8 @@ def future_target(payload,root=ROOT):
     if len(matches)!=1:
         return None
     project,record=matches[0]
-    if not isinstance(project,str) or not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*',project) or project in {'trr','therealreal','rpminc','personal','station'}:
+    excluded = {'trr','therealreal'} if allow_existing else {'trr','therealreal','rpminc','personal','station'}
+    if not isinstance(project,str) or not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*',project) or project in excluded:
         return None
     try:
         scope=plain(root/'projects'/project)
@@ -80,10 +81,11 @@ def future_target(payload,root=ROOT):
         descriptor=json.loads(raw)
         binding=load(scope/'controller-binding.json')
         release=plain(record['release_dir'])
+        registry_root = root if allow_existing and project == 'rpminc' else scope
         if (descriptor.get('id')!=project or descriptor.get('control_root_ref')!=str(root)
                 or path_key(descriptor.get('root'))!=project_key
                 or descriptor.get('config_dir')!=str(scope/'config')
-                or descriptor.get('integration_contract',{}).get('session_registry_root')!=str(scope)
+                or descriptor.get('integration_contract',{}).get('session_registry_root')!=str(registry_root)
                 or binding.get('schema')!=1 or binding.get('id')!=project
                 or release.parent!=scope/'releases' or binding.get('release_dir')!=str(release)
                 or binding.get('release_id')!=release.name
@@ -110,7 +112,7 @@ def future_target(payload,root=ROOT):
             return None
         conversation=conversation_id or session_id
         if conversation:
-            sessions=load(scope/'runtime/remote-control.json').get('sessions',{})
+            sessions=load(registry_root/'runtime/remote-control.json').get('sessions',{})
             session=sessions.get(project,{}) if isinstance(sessions,dict) else {}
             if (not isinstance(conversation,str) or session.get('conversation_id')!=conversation
                     or type(session.get('pid')) is not int or session['pid']<=0
@@ -119,6 +121,47 @@ def future_target(payload,root=ROOT):
         return release/'statusline/ai_resource_status.py'
     except (KeyError,TypeError,ValueError,OSError):
         return None
+
+
+def authoritative_binding_route(payload, root=ROOT):
+    """Prefer the verified current release over legacy private footer files.
+
+    A cwd-only native callback is valid when the registered project root is an
+    ancestor. Workspace hints and registered session identity must agree.
+    """
+    if not isinstance(payload, dict):
+        return None
+    registry = load(root/'project-cli-template/project-registry.json')
+    records = registry.get('projects', {})
+    if registry.get('schema') != 1 or not isinstance(records, dict):
+        return None
+    workspace = payload.get('workspace', {})
+    if not isinstance(workspace, dict):
+        return None
+    cwd = path_key(payload.get('cwd'))
+    declared = path_key(workspace.get('project_dir')) if workspace.get('project_dir') else None
+    matches = []
+    for project, record in records.items():
+        if project not in {'rpminc', 'personal', 'station', 'tcna'} or not isinstance(record, dict):
+            continue
+        expected = path_key(record.get('root'))
+        if expected is None:
+            continue
+        if declared == expected or declared is None and cwd is not None and Path(cwd).is_relative_to(Path(expected)):
+            matches.append((project, expected))
+    if len(matches) != 1:
+        return None
+    project, expected = matches[0]
+    # Neither cwd nor current_dir can contradict an explicit project root.
+    for value in (payload.get('cwd'), workspace.get('current_dir')):
+        if value not in (None, ''):
+            actual = path_key(value)
+            if actual is None or not Path(actual).is_relative_to(Path(expected)):
+                return None
+    normalized = {**payload, 'cwd': cwd or expected,
+                  'workspace': {**workspace, 'project_dir': expected}}
+    target = future_target(normalized, root, allow_existing=True)
+    return (target, normalized) if target is not None else None
 
 
 def rpm_route(payload, root=ROOT):
@@ -252,7 +295,9 @@ def main():
         payload=json.loads(raw) if len(raw)<=1048576 else {}
     except ValueError:
         payload={}
-    rpm=rpm_route(payload)
+    rpm=authoritative_binding_route(payload)
+    if rpm is None:
+        rpm=rpm_route(payload)
     if rpm is None:
         rpm=own_route(payload)
     if rpm is not None:
@@ -270,4 +315,6 @@ def main():
     return 0
 
 if __name__=='__main__':
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     raise SystemExit(main())

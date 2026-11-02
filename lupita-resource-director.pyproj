@@ -21,6 +21,8 @@
     <Compile Include="master_cli.py" />
     <Compile Include="profiles\personal\cli\ai_resource_status.py" />
     <Compile Include="profiles\personal\cli\personal_entry.py" />
+    <Compile Include="profiles\personal\cli\private_jev_status.py" />
+    <Compile Include="profiles\personal\cli\private_memory_status.py" />
     <Compile Include="profiles\personal\cli\project_director_hook.py" />
     <Compile Include="profiles\personal\cli\remote_observer.py" />
     <Compile Include="profiles\personal\cli\remote_registry.py" />
@@ -77,6 +79,7 @@
     <Compile Include="profiles\personal\work_control\verification.py" />
     <Compile Include="profiles\personal\work_control\work_memory_worker.py" />
     <Compile Include="profiles\station\cli\ai_resource_status.py" />
+    <Compile Include="profiles\station\cli\private_jev_status.py" />
     <Compile Include="profiles\station\cli\private_memory_status.py" />
     <Compile Include="profiles\station\cli\project_director_hook.py" />
     <Compile Include="profiles\station\cli\remote_observer.py" />
@@ -140,6 +143,7 @@
     <Compile Include="scripts\build_project_cli_release.py" />
     <Compile Include="scripts\check_source.py" />
     <Compile Include="scripts\module_ci.py" />
+    <Compile Include="scripts\repair_project_integrations.py" />
     <Compile Include="scripts\verify_project_cli_target.py" />
     <Compile Include="src\bridges\web_chat\legacy_hold_resolutions.py" />
     <Compile Include="src\bridges\web_chat\research_broker.py" />
@@ -258,12 +262,15 @@
     <Compile Include="templates\project-cli-kit\src\work_control\vendor_worker.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\verification.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\work_memory_worker.py" />
+    <Compile Include="templates\project-cli-kit\statusline\footer_cache_refresh.py" />
     <Compile Include="templates\project-cli-kit\statusline\private_jev_status.py" />
     <Compile Include="templates\project-cli-kit\statusline\private_memory_status.py" />
+    <Compile Include="templates\project-cli-kit\statusline\usage_status.py" />
     <Compile Include="templates\project-cli-kit\statusline_dispatcher.py" />
     <Compile Include="templates\project-cli-kit\upgrade_existing.py" />
     <Compile Include="tests\test_agy_models.py" />
     <Compile Include="tests\test_codex_accounts.py" />
+    <Compile Include="tests\test_footer_cache_refresh.py" />
     <Compile Include="tests\test_jev_director.py" />
     <Compile Include="tests\test_jev_evaluation.py" />
     <Compile Include="tests\test_jev_outcomes.py" />
@@ -297,8 +304,13 @@
     <Compile Include="tests\test_master_telemetry.py" />
     <Compile Include="tests\test_portable_runtime.py" />
     <Compile Include="tests\test_project_cli_v3.py" />
+    <Compile Include="tests\test_project_integration_upgrade.py" />
+    <Compile Include="tests\test_project_jev_runtime.py" />
+    <Compile Include="tests\test_project_memory_integration.py" />
     <Compile Include="tests\test_project_overlay.py" />
+    <Compile Include="tests\test_project_pool_footer.py" />
     <Compile Include="tests\test_project_provisioning_time.py" />
+    <Compile Include="tests\test_project_session_resume.py" />
     <Compile Include="tests\test_provider_health.py" />
     <Compile Include="tests\test_resource_eligibility.py" />
     <Compile Include="tests\test_retired_pool_visibility.py" />
@@ -321,6 +333,7 @@
     <Content Include="config\master-memory.template.json" />
     <Content Include="config\master-projects.template.json" />
     <Content Include="config\master-ui.template.json" />
+    <Content Include="docs\CLI-INTEGRATION-REPAIR-20261102.md" />
     <Content Include="memory-test-702df9fd11044785b6f2e61bc7e67cd5\config\obsidian-bridge.json" />
     <Content Include="memory-test-d343306605964830817c177de4b8ab2e\config\obsidian-bridge.json" />
     <Content Include="PORTABLE-RUNTIME.txt" />

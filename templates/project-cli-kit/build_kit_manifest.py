@@ -14,6 +14,8 @@ FIXED = (
     "chat/session-runtime/stderr_filter.py",
     "statusline/private_jev_status.py",
     "statusline/private_memory_status.py",
+    "statusline/usage_status.py",
+    "statusline/footer_cache_refresh.py",
 )
 
 

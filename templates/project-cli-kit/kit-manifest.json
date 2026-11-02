@@ -7,7 +7,7 @@
   "files": [
     {
       "path": "project_director_hook.py",
-      "sha256": "eadc540443adc64467cf23ea96a9ca2dad47187a655c19b1df4c0187254d4352"
+      "sha256": "3bed9828bbb78c4a5d4d786a69eaa0a5acd5d5900b9e02fc951cafabe167ba3f"
     },
     {
       "path": "chat/session-runtime/remote_registry.py",
@@ -15,7 +15,7 @@
     },
     {
       "path": "chat/session-runtime/session_launcher.py",
-      "sha256": "1d8698fcf7e6a094afae3977a5119a6137f375acbe332775d4f4d4fb5d6eb1bf"
+      "sha256": "1b60921a00aa535de28885b23f4b6a116a778ba1f47bf943e760920580276fae"
     },
     {
       "path": "chat/session-runtime/stderr_filter.py",
@@ -23,11 +23,19 @@
     },
     {
       "path": "statusline/private_jev_status.py",
-      "sha256": "690953ee4686bf25cc36a187cec9f25ea32d63e16c9150000b5c9d6dddf90694"
+      "sha256": "4ae85c2c899e34f0b952b7c67b73dcf48ee0ac4404564ca52c3cfd7da840f8b2"
     },
     {
       "path": "statusline/private_memory_status.py",
-      "sha256": "78ae9e908445910625e02996994a74f51ef8ca6ba8be602583ceed1671933400"
+      "sha256": "82650e7c978208340173b8ab37b8649134d99535a7580b248069c5aeb7802f7a"
+    },
+    {
+      "path": "statusline/usage_status.py",
+      "sha256": "13ee68a413f4ba5ab349818e5eca483d188828d603e2473feb9428d53398a681"
+    },
+    {
+      "path": "statusline/footer_cache_refresh.py",
+      "sha256": "95ed786e86661e1f52e4928fa0fb903421e33ae77ce1155d7ff0d3705db09687"
     },
     {
       "path": "src/work_control/__init__.py",
@@ -59,7 +67,7 @@
     },
     {
       "path": "src/work_control/cli.py",
-      "sha256": "7abc186dc35ef0ae8573433a10dc543600e79e3e6b30c4901845220c04fc4556"
+      "sha256": "54b01a5b01690269324fbdb79f3d605b14d7a9669b8390f7969d7f022d1fc655"
     },
     {
       "path": "src/work_control/codex_accounts.py",
@@ -67,7 +75,7 @@
     },
     {
       "path": "src/work_control/config.py",
-      "sha256": "c83216d1cedf2a143c8a5629eaa3cdaad8cffc2823c5008fcaeb56b292ecc24f"
+      "sha256": "d8645c12ac2f05b0ad00bb0db9429c02ec3eb83714290753160ef2623f0ba49b"
     },
     {
       "path": "src/work_control/director_advice.py",
@@ -103,7 +111,7 @@
     },
     {
       "path": "src/work_control/jev_director.py",
-      "sha256": "d69e50190265d5bd1cd0afe4f3e222e3fdc6603feedf199a23fb7cda8c285fef"
+      "sha256": "91a1689fab317447be00b15b516c781b8eeedc0d44bdbc71c13cbe0c0d603f1b"
     },
     {
       "path": "src/work_control/jev_evaluation.py",
@@ -111,7 +119,7 @@
     },
     {
       "path": "src/work_control/jev_router.py",
-      "sha256": "5ef268d2e1daffc63e33c1241fcbafe797290d2333c6985a5b68ef95ce08f847"
+      "sha256": "0f0dcd9fbc11dfdd1dc385d09eef69b74744a14bd625f02a37834df57eab30cb"
     },
     {
       "path": "src/work_control/jev_telemetry.py",
@@ -119,7 +127,7 @@
     },
     {
       "path": "src/work_control/launcher.py",
-      "sha256": "1dddd7edb9f9d6630921c6260ed156564b304432ef55b88bbc2b0ad13094feae"
+      "sha256": "7bd5ee2be7cfe4e0fef62c1fc66d8c9990d2b5173242541367961fe1764e152e"
     },
     {
       "path": "src/work_control/locks.py",
@@ -131,15 +139,15 @@
     },
     {
       "path": "src/work_control/memory.py",
-      "sha256": "cb58bd930bc8065f63c3509fdf1b225257b0344cf342c3be73186af64542d5a8"
+      "sha256": "c7880b639424af0123bc38248dd6da538e39a869bd300dfaaded80defca4c7b4"
     },
     {
       "path": "src/work_control/memory_cache_worker.py",
-      "sha256": "46b04d7a8655cc42dcb5d18661f1c7888f4dddc6e9396b02030199b3cefc23df"
+      "sha256": "6e091aa25e9a88c0670ef51d8b5cb3c0bffc51ba42db7d1c727236a38d91d533"
     },
     {
       "path": "src/work_control/memory_read_cache.py",
-      "sha256": "a882e2d6917630a7a0198ade7c95c6905c5b96c13c534fab042953ddc54257d0"
+      "sha256": "2fd5e50d7b277bb80dd65196894eb56abb5390198eb29b9bf4324e99d74fe1de"
     },
     {
       "path": "src/work_control/memory_transport_runner.py",
@@ -151,7 +159,7 @@
     },
     {
       "path": "src/work_control/obsidian_bridge.py",
-      "sha256": "cd38f81eddca11cb517b10b788a7204e27e3acfd67b741c4022b7bf03034f501"
+      "sha256": "1f51ad4cfeb06363ecc2ee8e9afac77a71db103960943b7d0ada7c7f4476e97d"
     },
     {
       "path": "src/work_control/outbox.py",

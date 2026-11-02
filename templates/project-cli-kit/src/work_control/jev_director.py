@@ -12,13 +12,15 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from .config import ConfigError
 from . import jev_router
 
 
-CATALOG_FORMAT = "group-variant-v2-single-choice"
+CATALOG_FORMAT = "group-variant-v3-independent-dispatch"
 _GROUP_FIELDS = ("pool", "account_pool_id", "agent", "model", "cost_class", "quality_tier", "capabilities")
 
 
@@ -77,17 +79,36 @@ def operational_candidates(candidates: list[dict], usage: dict, resource_config:
         item = dict(candidate)
         pool, model = str(item.get("pool", "")), item.get("model")
         record = usage.get("pools", {}).get(pool, {})
+        record = record if isinstance(record, dict) else {}
         catalog = record.get("available_models")
         remaining = record.get("remaining_percent")
         if (not item.get("enabled") or not item.get("action_supported")
                 or item.get("excluded_by_runtime_policy") or not item.get("certified", True)
+                or item.get("availability_confirmed") is False
                 or str(item.get("agent", "")).lower() in disabled
                 or item.get("status") in {"blocked", "disabled", "unavailable"}
                 or record.get("status") in {"blocked", "disabled", "unavailable"}
                 or record.get("available") is False or record.get("disabled_by_user") is True
                 or (type(remaining) in (int, float) and remaining <= 0)
-                or (pinned and pinned != pool)
-                or (item.get("agent") == "codex" and isinstance(catalog, list) and catalog and model not in catalog)):
+                or (pinned and pinned != pool)):
+            continue
+        # Mirror observed account/model gates before spending a Jev call. These
+        # establish what can run; quality tiers and ranking remain Jev's choice.
+        from .policy import parse_timestamp
+        observed = parse_timestamp(record.get("models_observed_at"))
+        fresh_catalog = bool(observed and 0 <= (datetime.now(timezone.utc) - observed).total_seconds()
+                             <= float(resource_config.get("quota_ttl_hours", 24)) * 3600)
+        if item.get("agent") == "codex" and pool.startswith("openai_"):
+            if (record.get("account_verified") is not True or record.get("available") is not True
+                    or not item.get("account_pool_id") or record.get("account_pool_id") != item.get("account_pool_id")
+                    or not item.get("account_binding_id") or record.get("account_id") != item.get("account_binding_id")
+                    or not item.get("account_binding_email") or record.get("account_email") != item.get("account_binding_email")
+                    or not fresh_catalog or not isinstance(catalog, list) or not catalog):
+                continue
+            efforts = record.get("available_model_efforts", {}).get(model)
+            if not isinstance(efforts, list) or item.get("effort") not in efforts:
+                continue
+        if fresh_catalog and isinstance(catalog, list) and model not in catalog:
             continue
         if item["profile"] in seen:
             continue
@@ -146,7 +167,6 @@ def build_request(*, project: str, task: str, mode: str, choices: list[dict], us
     criteria = {f"{group}_{variant}":
                 f"{groups[group]['model']} / {item.get('effort')} / {item['pool']}; exact group {group}, variant {variant} in state.catalog"
                 for (group, variant), item in pairs.items()}
-    criteria["hold"] = "No listed worker can investigate or perform this task, or an explicit operational restriction prevents all of them."
     pool_names = sorted({item["pool"] for item in choices})
     pools = {pool: {key: usage.get("pools", {}).get(pool, {}).get(key) for key in
                     ("status", "remaining_percent", "reset_at", "updated_at", "available")}
@@ -161,15 +181,22 @@ def build_request(*, project: str, task: str, mode: str, choices: list[dict], us
                       "uncertainty": "An underspecified repair can be investigated by the worker. Missing diagnostic details or unknown quota alone do not prove no worker fits. Actual identity, permissions and exhausted quotas are checked before execution.",
                   }},
         "questions": {
+            # A single hold class must not compete with dozens of equivalent
+            # workers: their probability mass would be split between labels.
+            # Both independent questions are evaluated in the same paid call.
+            "dispatch": {"type": "choice", "criteria": {
+                "proceed": "At least one listed worker can investigate, answer, clarify or perform an authorized next step for this request.",
+                "hold": "No listed worker can take even an investigative or clarifying step within explicit operational restrictions."},
+                "instructions": "Can ANY listed worker help with this request within the execution contract? Compare proceeding as a whole against holding as a whole, not individual workers. A short follow-up, context supplied later to the worker, or uncertain quota alone does not prove every worker is blocked. This does not authorize external actions or bypass permissions. Answer independently from state, not another question's answer."},
             "resource": {"type": "choice", "criteria": criteria,
-                "instructions": "Which exact local worker (account, model AND effort together) should investigate and complete this task reliably with least unnecessary consumption? Every option names one complete valid pair in state.catalog. Compare the task, capabilities and pool headroom. Quality tiers are hints, not floors. Unknown quota is not unlimited. Use hold only when no listed worker can investigate or execute within the stated operational restrictions. No other question's answer is needed."},
+                "instructions": "Assuming a permitted next step exists, which exact local worker (account, model AND effort together) is best suited to investigate, clarify or complete this task with least unnecessary consumption? Every option names one complete valid pair in state.catalog. Compare the task, capabilities and pool headroom. Quality tiers are hints, not floors. Unknown quota is not unlimited. This is a provisional worker preference, not permission to execute. Answer independently from state, not another question's answer."},
             "reason": {"type": "choice", "criteria": {
                 "economy": "Sufficient capability with economical effort",
                 "capability": "Specific capability needed by this task",
                 "headroom": "Available quota and resource distribution",
                 "quality": "Complexity warrants stronger reasoning",
                 "hold": "No suitable operational resource"},
-                "instructions": "What is the main reason for your resource selection?"},
+                "instructions": "Which consideration matters most for this task, capabilities and pool state? Answer independently from state, not another question's answer. This is a task priority, not an explanation of a resource or dispatch answer."},
         },
     }
     return body, lookup
@@ -180,6 +207,9 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
            shadow: dict | None) -> tuple[dict, dict]:
     config = jev_router.load_config()
     choices = operational_candidates(candidates, usage, resource_config, mode)
+    baseline_shadow = shadow
+    shadow, learning = learned_shadow(project=project, mode=mode, complexity=complexity,
+                                       candidates=choices, baseline=shadow)
     decision_id = uuid.uuid4().hex
     record: dict[str, Any] = {
         "decision_id": decision_id, "project": project, "authority": "jev",
@@ -187,6 +217,8 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
         "task_mode": mode, "deterministic_complexity_hint": complexity,
         "task_features": {"chars": len(task), "mode": mode, "complexity_hint": complexity},
         "shadow_profile": shadow.get("profile") if shadow else None,
+        "shadow_baseline_profile": baseline_shadow.get("profile") if baseline_shadow else None,
+        "shadow_learning": learning,
         "candidates": [{k: item.get(k) for k in ("profile", "pool", "model", "effort", "cost_class", "quality_tier")}
                        for item in choices],
         "status": "preparing", "automatic_takeover": False,
@@ -205,6 +237,7 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
             raise ConfigError("Tarea demasiado larga para Jev; no se enviará contexto truncado")
         body, lookup = build_request(project=project, task=task, mode=mode, choices=choices,
                                      usage=usage, model=str(config.get("model", "jev-latest")))
+        body["state"]["complexity_hint"] = complexity
         if len(json.dumps(body).encode("utf-8")) > 150000:
             raise ConfigError("Contexto Jev excede el límite local; no se truncará el catálogo")
         _reserve(decision_id, config)
@@ -221,8 +254,10 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
         record["model"] = payload.get("model")
         answer = jev_router._answer(payload, "resource")
         label, confidence = answer.get("choice"), answer.get("confidence")
+        dispatch = jev_router._answer(payload, "dispatch")
+        dispatch_label, dispatch_confidence = dispatch.get("choice"), dispatch.get("confidence")
         reason = jev_router._answer(payload, "reason").get("choice")
-        allowed_labels = set(lookup) | {"hold"}
+        allowed_labels = set(lookup)
         # Keep only catalogue labels and numeric metadata, not provider text.
         probabilities = answer.get("probabilities", {})
         record["answer"] = {"choice": label if label in allowed_labels else "invalid",
@@ -231,11 +266,30 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
             "probabilities": {key: value for key, value in probabilities.items()
                               if key in allowed_labels and type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1}
                               if isinstance(probabilities, dict) else {}}
+        dispatch_probabilities = dispatch.get("probabilities", {})
+        record["dispatch"] = {
+            "choice": dispatch_label if dispatch_label in {"proceed", "hold"} else "invalid",
+            "confidence": dispatch_confidence if type(dispatch_confidence) in (int, float) and math.isfinite(dispatch_confidence) else None,
+            "probabilities": {key: value for key, value in dispatch_probabilities.items()
+                              if key in {"proceed", "hold"} and type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1}
+                              if isinstance(dispatch_probabilities, dict) else {},
+        }
+        valid_dispatch = (dispatch_label in {"proceed", "hold"}
+            and type(dispatch_confidence) in (int, float) and math.isfinite(dispatch_confidence)
+            and 0 <= dispatch_confidence <= 1)
+        gate = record["dispatch"]["probabilities"]
+        tied_dispatch = set(gate) == {"proceed", "hold"} and gate["proceed"] == gate["hold"]
+        record["dispatch"]["assessment"] = ("invalid" if not valid_dispatch else
+            "undetermined" if dispatch_confidence == 0 or tied_dispatch else dispatch_label)
         _write(record)
+        if not valid_dispatch:
+            raise ConfigError("Jev devolvió una decisión de asignación inválida; no se sustituye por shadow")
+        if record["dispatch"]["assessment"] == "undetermined":
+            raise ConfigError(f"Jev dejó la asignación indeterminada entre {len(choices)} recursos; decisión {decision_id}. No se ejecuta ni se sustituye por shadow")
+        if dispatch_label == "hold":
+            raise ConfigError(f"Jev pidió detener la asignación entre {len(choices)} recursos en la evaluación de viabilidad; confianza {dispatch_confidence:.2f}, decisión {decision_id}")
         if type(confidence) not in (int, float) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
             raise ConfigError("Jev devolvió una selección inválida; no se sustituye por shadow")
-        if label == "hold":
-            raise ConfigError(f"Jev pidió detener la asignación entre {len(choices)} recursos; motivo {record['answer']['reason']}, confianza {confidence:.2f}, decisión {decision_id}")
         if label not in lookup:
             raise ConfigError("Jev devolvió un recurso inválido; no se sustituye por shadow")
         selected = dict(lookup[label])
@@ -260,6 +314,7 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
                           "effective_mode_name": "director", "authority": "jev",
                           "programmatic_mode": "shadow", "decision_id": decision_id,
                           "shadow_profile": record["shadow_profile"], "reason": reason,
+                          "shadow_learning": learning,
                           "confidence": confidence, "usage": record.get("usage"), "model": record.get("model")}
     except Exception as exc:
         # Errors contain no credentials or provider response bodies.
@@ -278,32 +333,126 @@ def _reported_cost(usage: dict) -> float | None:
     return None
 
 
+def learned_shadow(*, project: str, mode: str, complexity: str,
+                   candidates: list[dict], baseline: dict | None) -> tuple[dict | None, dict]:
+    """Online imitation of prior Jev choices; never a production selector.
+
+    Matching task-class labels are learned from the local journal. Failed or
+    uncertain executions provide negative feedback and are excluded. Three
+    observations are required. This is imitation, not proof of model quality.
+    """
+    info = {"method": "contextual_teacher_frequency_v1", "examples": 0,
+            "outcome_feedback": 0, "prediction_source": "programmatic_baseline",
+            "authority": "shadow", "automatic_takeover": False,
+            "quality_improvement_proven": False}
+    path = jev_router._state_path().parent / "director.sqlite"
+    if not path.is_file():
+        return baseline, info
+    available = {item["profile"]: item for item in candidates}
+    votes = {}
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+            rows = [(row[0], json.loads(row[1])) for row in db.execute(
+                "SELECT id,record FROM decisions ORDER BY created DESC LIMIT 500")]
+            outcomes = {row[0]: json.loads(row[1]) for row in db.execute(
+                "SELECT decision_id,record FROM outcomes ORDER BY created,rowid")}
+        if any(not isinstance(row, dict) for _, row in rows) or any(not isinstance(row, dict) for row in outcomes.values()):
+            raise ValueError("invalid_shadow_observation")
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        info["observation_status"] = "unavailable"
+        return baseline, info
+    for decision_id, row in rows:
+        if (row.get("project") != project or row.get("status") != "selected"
+                or row.get("task_mode") != mode or row.get("deterministic_complexity_hint") != complexity
+                or row.get("selected_profile") not in available):
+            continue
+        outcome = outcomes.get(decision_id)
+        if outcome:
+            info["outcome_feedback"] += 1
+            if outcome.get("exit_code") != 0 or outcome.get("verification") == "verified_failed":
+                continue
+        profile = row["selected_profile"]
+        votes[profile] = votes.get(profile, 0) + 1
+        info["examples"] += 1
+    if info["examples"] >= 3:
+        ordered = sorted(votes, key=lambda profile: (-votes[profile], profile))
+        # A tie retains the deterministic observer, never arbitrary authority.
+        if len(ordered) == 1 or votes[ordered[0]] > votes[ordered[1]]:
+            info.update(prediction_source="learned_teacher_choices",
+                        support_fraction=round(votes[ordered[0]]/info["examples"], 4))
+            return available[ordered[0]], info
+    return baseline, info
+
+
 def record_outcome(decision_id: str, *, exit_code: int, duration_seconds: float, usage: dict,
                    verification: str = "not_independently_verified",
-                   verification_evidence: str | None = None) -> None:
+                   verification_evidence: str | None = None, request_id: str | None = None) -> None:
     allowed = {"not_independently_verified", "verified_passed", "verified_failed"}
-    if verification not in allowed:
+    if (verification not in allowed or type(exit_code) is not int
+            or type(duration_seconds) not in (int, float)
+            or not math.isfinite(duration_seconds) or duration_seconds < 0):
         raise ValueError("invalid verification status")
+    if verification != "not_independently_verified":
+        if not verification_evidence or not Path(verification_evidence).is_file():
+            raise ValueError("verified outcome requires existing evidence")
+    from .jev_telemetry import safe_usage
+    usage = safe_usage(usage)
     record = {"exit_code": exit_code, "duration_seconds": duration_seconds, "usage": usage,
               "reported_cost_usd": _reported_cost(usage), "verification": verification,
-              "verification_evidence": verification_evidence}
+              "verification_evidence": verification_evidence, "request_id": request_id}
     with closing(_database()) as db, db:
+        decision = db.execute("SELECT record FROM decisions WHERE id=?", (decision_id,)).fetchone()
+        if not decision or json.loads(decision[0]).get("status") != "selected":
+            raise ValueError("outcome requires an actual selected Jev decision")
+        previous = db.execute("SELECT record FROM outcomes WHERE decision_id=? ORDER BY created DESC,rowid DESC LIMIT 1",
+                              (decision_id,)).fetchone()
+        if previous and json.loads(previous[0]) == record:
+            return
         db.execute("INSERT INTO outcomes VALUES (?,?,?)", (decision_id, time.time(), json.dumps(record)))
     from .service_telemetry import active_correlation, record as audit
     audit("jev", "execution_outcome", correlation_id=active_correlation(decision_id),
           decision_id=decision_id, exit_code=exit_code,
           duration_ms=round(duration_seconds * 1000), verification=verification,
           cost_usd=record["reported_cost_usd"])
+    audit("programmatic", "learning_feedback", correlation_id=active_correlation(decision_id),
+          decision_id=decision_id, exit_code=exit_code, verification=verification,
+          source="jev_execution", recorded=True)
+
+
+def record_execution_result(route: dict, *, exit_code: int, duration_seconds: float,
+                            metrics: dict, state: str, result_dir: str,
+                            request_id: str | None = None) -> bool:
+    """Join a real executor result to the decision that selected its resource."""
+    selected = route.get("selected", {})
+    decision_id = selected.get("jev_decision_id")
+    if not decision_id or route.get("selection_authority") != "jev":
+        return False
+    evidence = Path(result_dir) / "result.json"
+    verification = "verified_passed" if state == "VERIFIED" and evidence.is_file() else "not_independently_verified"
+    usage = metrics.get("worker_usage") or metrics.get("usage") or {}
+    record_outcome(decision_id, exit_code=exit_code, duration_seconds=duration_seconds,
+                   usage=usage, verification=verification,
+                   verification_evidence=str(evidence) if evidence.is_file() else None,
+                   request_id=request_id)
+    return True
 
 
 def summary(root=None) -> dict:
-    """Read-only evidence for later evaluation; does not train or auto-promote."""
+    """Read-only evidence and imitation counters; never auto-promote."""
     path = ((root / "jev") if root is not None else jev_router._state_path().parent) / "director.sqlite"
     if not path.is_file():
-        return {"decisions": 0, "outcomes": 0, "automatic_takeover": False}
+        return {"decisions": 0, "selected": 0, "outcomes": 0, "disagreements": 0,
+                "reported_tokens": 0, "average_decision_seconds": None,
+                "average_execution_seconds": None, "reported_cost_usd": None,
+                "verified_passed": 0, "verified_failed": 0,
+                "learning_method": "contextual_teacher_frequency_v1",
+                "learning_examples": 0, "learning_feedback": 0,
+                "learned_shadow_predictions": 0, "quality_improvement_proven": False,
+                "automatic_takeover": False}
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         rows = [json.loads(r[0]) for r in db.execute("SELECT record FROM decisions ORDER BY created DESC LIMIT 500")]
-        outcome_rows = [json.loads(r[0]) for r in db.execute("SELECT record FROM outcomes")]
+        latest_outcomes = {r[0]: json.loads(r[1]) for r in db.execute("SELECT decision_id,record FROM outcomes ORDER BY created,rowid")}
+        outcome_rows = list(latest_outcomes.values())
     selected = [r for r in rows if r.get("status") == "selected"]
     token_usage = sum(r.get("usage", {}).get("input_tokens", 0) + r.get("usage", {}).get("output_tokens", 0)
                       for r in rows if isinstance(r.get("usage"), dict))
@@ -323,4 +472,8 @@ def summary(root=None) -> dict:
             "reported_cost_usd": (round(sum(reported_costs), 6) if reported_costs else None),
             "verified_passed": sum(r.get("verification") == "verified_passed" for r in outcome_rows),
             "verified_failed": sum(r.get("verification") == "verified_failed" for r in outcome_rows),
+            "learning_method": "contextual_teacher_frequency_v1",
+            "learning_examples": len(selected), "learning_feedback": len(latest_outcomes),
+            "learned_shadow_predictions": sum(r.get("shadow_learning", {}).get("prediction_source") == "learned_teacher_choices" for r in selected),
+            "quality_improvement_proven": False,
             "automatic_takeover": False}

@@ -112,7 +112,7 @@ class ProjectCliV3Tests(unittest.TestCase):
         manifest = json.loads((REPO / "releases/project-cli-capabilities-3.0.0/manifest.json")
                               .read_text(encoding="utf-8"))
         self.assertEqual(manifest["context_payloads"], [])
-        self.assertEqual(set(manifest["targets"]), {"rpminc", "personal", "station", "new-project"})
+        self.assertEqual(set(manifest["targets"]), {"rpminc", "personal", "station", "tcna", "new-project"})
         for profile in ("personal", "station"):
             root = REPO / "profiles" / profile / "work_control"
             for source in (KIT / "src/work_control").glob("*.py"):

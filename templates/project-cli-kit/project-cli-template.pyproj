@@ -75,8 +75,10 @@
     <Compile Include="src\work_control\vendor_worker.py" />
     <Compile Include="src\work_control\verification.py" />
     <Compile Include="src\work_control\work_memory_worker.py" />
+    <Compile Include="statusline\footer_cache_refresh.py" />
     <Compile Include="statusline\private_jev_status.py" />
     <Compile Include="statusline\private_memory_status.py" />
+    <Compile Include="statusline\usage_status.py" />
     <Compile Include="statusline_dispatcher.py" />
     <Compile Include="upgrade_existing.py" />
   </ItemGroup>

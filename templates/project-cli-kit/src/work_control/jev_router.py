@@ -68,7 +68,9 @@ def _root() -> Path:
 
 
 def _config_path() -> Path:
-    return control_root() / "config" / "jev.json"
+    # Authority is project-local. A global legacy guarded configuration must
+    # never silently replace this project's explicitly enabled AI director.
+    return config_dir() / "jev.json"
 
 
 
@@ -185,7 +187,7 @@ def effective_mode(config: dict[str, Any] | None = None, state: dict[str, Any] |
     config = config or load_config()
     state = state or load_state()
     requested = str(config.get("mode") or "shadow").strip().lower()
-    if requested not in {"shadow", "guarded", "active", "off"}:
+    if requested not in {"shadow", "guarded", "active", "director", "off"}:
         requested = "shadow"
     # Historical HTTP-success counters are not a semantic evaluation. A stale
     # auto_promoted_guarded flag never grants authority to influence routing.
@@ -456,6 +458,99 @@ def _answer(payload: dict[str, Any], name: str) -> dict[str, Any]:
         return {}
     value = answers.get(name)
     return value if isinstance(value, dict) else {}
+
+
+def _safe_director_payload(payload: dict, body: dict) -> dict:
+    """Retain only catalog labels, bounded probabilities and provider usage."""
+    from .jev_telemetry import safe_usage
+    if not isinstance(payload, dict) or not isinstance(payload.get("answers"), dict):
+        raise JevUnavailable("invalid_response")
+    answers = {}
+    for name, question in body["questions"].items():
+        answer = _answer(payload, name)
+        allowed = set(question["criteria"])
+        if answer.get("choice") not in allowed:
+            raise JevUnavailable("invalid_response")
+        confidence = answer.get("confidence")
+        if name in {"dispatch", "resource"} and (type(confidence) not in (int, float)
+                or not math.isfinite(confidence) or not 0 <= confidence <= 1):
+            raise JevUnavailable("invalid_response")
+        clean = {"choice": answer["choice"]}
+        if type(confidence) in (int, float) and math.isfinite(confidence) and 0 <= confidence <= 1:
+            clean["confidence"] = confidence
+        probabilities = answer.get("probabilities")
+        if isinstance(probabilities, dict):
+            clean["probabilities"] = {key: value for key, value in probabilities.items()
+                if key in allowed and type(value) in (int, float)
+                and math.isfinite(value) and 0 <= value <= 1}
+        answers[name] = clean
+    model = payload.get("model")
+    return {"answers": answers, "usage": safe_usage(payload.get("usage")),
+            "model": model if isinstance(model, str) and _SAFE_MODELS.fullmatch(model) else None}
+
+
+def _director_http(body: dict, config: dict, deadline: float) -> dict:
+    if config.get("api_url", DEFAULT_CONFIG["api_url"]) != DEFAULT_CONFIG["api_url"]:
+        raise JevUnavailable("unsupported_endpoint")
+    key = _decrypt_dpapi_secret(timeout_seconds=min(6.0, _remaining(deadline)))
+    _remaining(deadline)
+    if not key:
+        raise JevUnavailable("credential_missing")
+    request = urllib.request.Request(DEFAULT_CONFIG["api_url"],
+        data=json.dumps(body, allow_nan=False).encode("utf-8"), method="POST",
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                 "User-Agent": "AI-Control-Jev-Director/3.2"})
+    with urllib.request.build_opener(_NoRedirect).open(request,
+            timeout=min(_setting(config, "timeout_seconds", 7, .05, 10), _remaining(deadline))) as response:
+        data = response.read(65537)
+        _remaining(deadline)
+        if len(data) > 65536:
+            raise JevUnavailable("invalid_response")
+        return _safe_director_payload(json.loads(data.decode("utf-8")), body)
+
+
+def _send_request(body: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """One AI choice, shared call budget, hard wall deadline, no retries."""
+    if config.get("api_url", DEFAULT_CONFIG["api_url"]) != DEFAULT_CONFIG["api_url"]:
+        raise JevUnavailable("unsupported_endpoint")
+    if (not isinstance(body, dict) or set(body.get("questions", {})) != {"dispatch", "resource", "reason"}
+            or any(q.get("type") != "choice" or not isinstance(q.get("criteria"), dict)
+                   for q in body["questions"].values())):
+        raise JevUnavailable("invalid_response")
+    from .config import normalize_project
+    project = normalize_project(body.get("state", {}).get("project"))
+    deadline = _monotonic() + _setting(config, "request_total_timeout_seconds", 8, .1, 10)
+    lease = _admit(config, deadline)
+    started_at, started, received, category = _wall_time(), _monotonic(), None, None
+    try:
+        envelope = {"director_body": body, "config": {key: config.get(key, DEFAULT_CONFIG.get(key))
+                    for key in ("api_url", "timeout_seconds")}, "deadline": deadline}
+        serialized = json.dumps(envelope, allow_nan=False)
+        if len(serialized.encode("utf-8")) > 160 * 1024:
+            raise JevUnavailable("invalid_response")
+        environment = dict(os.environ)
+        environment["AI_CONTROL_ROOT"] = str(_root())
+        completed = subprocess.run(_worker_command(), input=serialized, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=environment,
+            timeout=_remaining(deadline), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        _remaining(deadline)
+        if completed.returncode or len(completed.stdout) > 65536:
+            raise JevUnavailable("invalid_response")
+        reply = json.loads(completed.stdout)
+        if not isinstance(reply, dict) or reply.get("ok") is not True:
+            raise JevUnavailable(reply.get("error_category", "invalid_response") if isinstance(reply, dict) else "invalid_response",
+                                 reply.get("http_status") if isinstance(reply, dict) else None)
+        received = _safe_director_payload(reply.get("payload"), body)
+        return received
+    except Exception as error:
+        category = _error_category(error)
+        raise JevUnavailable(category, getattr(error, "http_status", None)) from None
+    finally:
+        from .jev_telemetry import record_call
+        record_call(_root(), request_id=lease, project=project, started_at=started_at,
+                    elapsed_ms=(_monotonic()-started)*1000, category=category, payload=received)
+        _finish_attempt(lease, config, category)
+        _record_outcome(success=category is None, current_mode="director", category=category)
 
 
 def _bump_complexity(base: str, suggested: str) -> str:
@@ -920,13 +1015,17 @@ def _worker_command() -> list[str]:
 
 def _worker_main() -> int:
     try:
-        data = sys.stdin.buffer.read(128 * 1024 + 1)
-        if len(data) > 128 * 1024:
+        data = sys.stdin.buffer.read(160 * 1024 + 1)
+        if len(data) > 160 * 1024:
             raise JevUnavailable("invalid_response")
         request = json.loads(data)
-        payload = _request_http(request["task"], project=request["project"], base_mode=request["base_mode"],
-                                base_complexity=request["base_complexity"], config=request["config"], deadline=request["deadline"])
-        envelope = {"ok": True, "payload": _safe_payload(payload, request["config"])}
+        if "director_body" in request:
+            payload = _director_http(request["director_body"], request["config"], request["deadline"])
+        else:
+            payload = _request_http(request["task"], project=request["project"], base_mode=request["base_mode"],
+                                    base_complexity=request["base_complexity"], config=request["config"], deadline=request["deadline"])
+            payload = _safe_payload(payload, request["config"])
+        envelope = {"ok": True, "payload": payload}
     except Exception as error:
         envelope = {"ok": False, "error_category": _error_category(error)}
         if isinstance(error, urllib.error.HTTPError):

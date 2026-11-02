@@ -121,7 +121,11 @@ def load_projects() -> dict[str, Any]:
     if set(projects) != {own}:
         raise ConfigError("Private controller requires exactly its own project")
     record = projects[own]
-    namespace = descriptor["integration_contract"]["memory_namespace"]
+    contract = descriptor["integration_contract"]
+    namespace = contract.get("local_memory_namespace", contract["memory_namespace"])
+    if (not isinstance(namespace, str) or len(namespace) > 80
+            or not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", namespace)):
+        raise ConfigError("Invalid private local memory namespace")
     expected_memory = Path(descriptor["control_root_ref"]) / "memory" / namespace
     if (not isinstance(record, dict) or record.get("root") != descriptor["root"]
             or record.get("memory") != str(expected_memory)

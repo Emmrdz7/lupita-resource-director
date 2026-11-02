@@ -285,7 +285,10 @@ class WorkMemoryBridge:
                     # Without this, isolated queries >30s apart always miss and
                     # useful MCP evidence is returned only on a second request.
                     # refresh_read uses one bounded MCP connection and no write.
-                    refreshed = self.refresh_read(p, query=clean, max_chars=budget)
+                    # The local MCP process takes ~4s to start on Windows.
+                    # Ordinary tasks opt into its bounded 6s allowance; hooks
+                    # and meetings never take this synchronous path.
+                    refreshed = self.refresh_read(p, query=clean, max_chars=budget, background=True)
                     refreshed["refresh_scheduled"] = False
                     return refreshed
                 scheduled = cache.schedule(p, clean, budget)
@@ -389,7 +392,7 @@ class WorkMemoryBridge:
         else:
             # Explicit CLI summaries live in reserved knowledge topics; a new
             # RPM project may not have a STATE yet. Never inventory the vault.
-            for topic in ("CLI checkpoint", "CLI handoff"):
+            for topic in ("CLI checkpoint", "CLI handoff", "CLI latest execution"):
                 calls.append({"tool": "get_memory_fragment", "arguments": {"path": f"projects/{p}/KNOWLEDGE.md", "query": topic, "max_chars": 1400}})
         try:
             results = self._call(calls, background=background)
@@ -544,25 +547,35 @@ class WorkMemoryBridge:
         except Exception:
             return {"superseded": retired, "category": "memory_unavailable"}
     @_audited_memory("schedule_delivery")
-    def schedule_delivery(self, project: str) -> dict:
+    def schedule_delivery(self, project: str, *, event_id: str | None = None) -> dict:
         p = self._project(project)
         if not p:
             return {"scheduled": False, "category": "disabled_for_project"}
+        if event_id is not None and (not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}", event_id)):
+            return {"scheduled": False, "category": "invalid_event_id"}
         try:
             from .memory_read_cache import ReadCache
             with closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True, timeout=0.05)) as c:
-                if not c.execute("SELECT 1 FROM events WHERE project=? AND phase='pending' AND attempts=0 LIMIT 1", (p,)).fetchone():
+                selection = "SELECT 1 FROM events WHERE project=? AND phase='pending' AND attempts=0"
+                args = (p,)
+                if event_id is not None:
+                    selection += " AND event_id=?"
+                    args += (event_id,)
+                if not c.execute(selection + " LIMIT 1", args).fetchone():
                     return {"scheduled": False, "category": "nothing_new"}
-            scheduled = self._cache().schedule(p, "", 1400, operation="delivery")
+            scheduled = self._cache().schedule(p, "", 1400, operation="delivery", event_id=event_id)
             return {"scheduled": scheduled, "category": "scheduled" if scheduled else "deferred"}
         except Exception:
             return {"scheduled": False, "category": "outbox_unavailable"}
 
     @_audited_memory("flush")
-    def flush(self, project: str, *, max_items: int = 1, new_only: bool = False, background: bool = False) -> dict:
+    def flush(self, project: str, *, max_items: int = 1, new_only: bool = False, background: bool = False,
+              event_id: str | None = None) -> dict:
         p = self._project(project)
         if not p:
             return {"enabled": False, "category": "disabled_for_project", "sent": 0}
+        if event_id is not None and (not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}", event_id)):
+            return {"enabled": True, "category": "invalid_event_id", "sent": 0}
         sent = 0
         deadline = time.monotonic() + (6.0 if background is True else 2.8)
         for _ in range(max(0, min(int(max_items), 3))):
@@ -575,6 +588,9 @@ class WorkMemoryBridge:
                     c.execute("BEGIN IMMEDIATE")
                     selection = "phase='pending' AND attempts=0" if new_only else "(phase='pending' OR (phase='sending' AND lease_until<?))"
                     params = (p,) if new_only else (p, time.time())
+                    if event_id is not None:
+                        selection += " AND event_id=?"
+                        params += (event_id,)
                     row = c.execute("SELECT event_id,kind,payload,revision,rowid,topic,source_updated FROM events WHERE project=? AND " + selection + " ORDER BY rowid LIMIT 1", params).fetchone()
                     if not row:
                         break

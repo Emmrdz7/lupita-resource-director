@@ -917,6 +917,23 @@ def execute_packet(
             json.dumps(data,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     except OSError as exc:
         task_store.event(packet.packet_id,"RESULT_FILE_FAILED",error=redact_secrets(str(exc))[0][:500])
+    try:
+        from .jev_director import record_execution_result
+        record_execution_result(packet.route, exit_code=exit_code,
+            duration_seconds=max(0.0, time.monotonic()-started_at), metrics=metrics,
+            state=state, result_dir=spec.result_dir,
+            request_id=getattr(packet, "request_id", packet.packet_id))
+    except Exception as exc:
+        task_store.event(packet.packet_id, "JEV_OUTCOME_FAILED", error=type(exc).__name__)
+    if action == "launch" or packet.mode in {"review", "plan"}:
+        try:
+            from .memory import record_execution_memory
+            record_execution_memory(packet.project, packet_id=packet.packet_id,
+                state=state, exit_code=exit_code, result_dir=spec.result_dir,
+                verification_status=str(receipt.get("status") or "not_verified"),
+                outbox_promoted=bool(outbox_result and outbox_result.get("status") in {"accepted", "promoted", "consumed", "imported"}))
+        except Exception as exc:
+            task_store.event(packet.packet_id, "MEMORY_EXECUTION_RECEIPT_FAILED", error=type(exc).__name__)
     audit("worker", "run_finished", correlation_id=active_correlation(packet.packet_id),
           request_id=safe_token(getattr(packet, "request_id", packet.packet_id)),
           agent=safe_token(spec.agent), operation=safe_token(action),

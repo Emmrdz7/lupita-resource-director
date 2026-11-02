@@ -22,7 +22,7 @@ from runtime_templates import ENTRY, LAUNCHER, STATUSLINE, generated_remote_obse
 
 
 HERE = Path(__file__).resolve().parent
-TARGETS = {"rpminc", "personal", "station"}
+TARGETS = {"rpminc", "personal", "station", "tcna"}
 
 
 def _binding_paths(project: str, control: Path) -> tuple[Path, Path, Path]:
@@ -32,7 +32,7 @@ def _binding_paths(project: str, control: Path) -> tuple[Path, Path, Path]:
 
 def _validated_target(project: str, control_root: Path) -> tuple[dict, dict, bytes]:
     if project not in TARGETS:
-        raise ProvisionError("Only rpminc, personal and station are supported")
+        raise ProvisionError("Only rpminc, personal, station and tcna are supported")
     control = plain_path(control_root)
     scope, descriptor_path, binding_path = _binding_paths(project, control)
     descriptor_raw = descriptor_path.read_bytes()
@@ -87,8 +87,17 @@ def make_upgrade_plan(project: str, control_root: Path, *, kit_dir: Path | None 
     for relative, source, digest in code:
         files.append({"destination": str(release / relative), "source": str(source),
                       "sha256": digest})
+    # Keep the existing local memory path separate from the Obsidian namespace.
+    # Station historically uses memory/station with the ultron-station vault.
+    contract = dict(descriptor["integration_contract"])
+    projects_file = scope / "config/projects.json"
+    if projects_file.is_file():
+        memory_path = Path(read_json(projects_file)[project]["memory"])
+        if memory_path.parent != control / "memory":
+            raise ProvisionError("Existing project memory escaped its private boundary")
+        contract["local_memory_namespace"] = memory_path.name
     descriptor_text = json_text({**descriptor, "controller_template_version": template["template_version"],
-                                 "private_release_id": release_id})
+                                 "integration_contract": contract, "private_release_id": release_id})
     _text_file(files, release / "project-descriptor.json", descriptor_text)
     _text_file(files, release / "project_entry.py", ENTRY)
     _text_file(files, release / "project_launcher.py", LAUNCHER)
@@ -129,10 +138,12 @@ def make_upgrade_plan(project: str, control_root: Path, *, kit_dir: Path | None 
             "kit_manifest_sha256": sha_file(kit / "kit-manifest.json"),
             "release_dir": str(release), "files": files,
             "binding_path": str(binding_path), "old_binding_sha256": sha_bytes(old_binding_raw),
-            "old_binding_text": old_binding_raw.decode("utf-8-sig"), "binding": binding,
+            "old_binding_text": old_binding_raw.decode("utf-8"), "binding": binding,
+            "descriptor_path": str(descriptor_path), "descriptor_text": descriptor_text,
+            "old_descriptor_text": descriptor_path.read_bytes().decode("utf-8"),
             "policy_path": str(policy_path),
             "old_policy_sha256": sha_bytes(old_policy) if old_policy is not None else None,
-            "old_policy_text": old_policy.decode("utf-8-sig") if old_policy is not None else None,
+            "old_policy_text": old_policy.decode("utf-8") if old_policy is not None else None,
             "policy": policy, "context_files_read": [], "context_files_written": [],
             "activation_requires_stopped_session": True, "dry_run": True,
             "model_calls": 0, "provider_calls": 0}
@@ -156,12 +167,37 @@ def _atomic_text(path: Path, text: str) -> None:
 
 
 def _session_stopped(project: str, control: Path) -> bool:
-    path = control / "projects" / project / "runtime" / "remote-control.json"
+    descriptor = read_json(control / "projects" / project / "project-descriptor.json")
+    registry_root = Path(descriptor["integration_contract"]["session_registry_root"])
+    if registry_root not in {control, control / "projects" / project}:
+        return False
+    path = registry_root / "runtime" / "remote-control.json"
     if not path.is_file():
         return True
     try:
         row = read_json(path).get("sessions", {}).get(project, {})
-        return row.get("connection_status") == "stopped" and row.get("enabled") is not True
+        if not row:
+            return True
+        if row.get("connection_status") == "stopped" and row.get("enabled") is not True:
+            return True
+        # Stale tunnel flags are not a live process. Query, never signal, the PID.
+        if os.name == "nt" and type(row.get("pid")) is int and row["pid"] > 0:
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+            kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+            handle = kernel.OpenProcess(0x1000, False, row["pid"])
+            if not handle:
+                return ctypes.get_last_error() == 87
+            try:
+                code = wintypes.DWORD()
+                return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value != 259
+            finally:
+                kernel.CloseHandle(handle)
+        return False
     except Exception:
         return False
 
@@ -203,15 +239,18 @@ def apply_upgrade(plan: dict, *, session_stopped: bool = False) -> dict:
                 created.append({"path": str(destination), "sha256": item["sha256"]})
                 _atomic_text(journal, json_text(receipt))
             _atomic_text(Path(plan["policy_path"]), json_text(plan["policy"]))
+            _atomic_text(Path(plan["descriptor_path"]), plan["descriptor_text"])
             _atomic_text(Path(plan["binding_path"]), json_text(plan["binding"]))
             receipt.update(status="ready", completed_at=datetime.now(timezone.utc).isoformat(),
                            binding_sha256=sha_bytes(json_text(plan["binding"]).encode("utf-8")),
                            policy_sha256=sha_bytes(json_text(plan["policy"]).encode("utf-8")),
+                           descriptor_sha256=sha_file(Path(plan["descriptor_path"])),
                            activation_is_execution_receipt=False)
             _atomic_text(journal, json_text(receipt))
             return receipt
         except Exception:
             _atomic_text(Path(plan["binding_path"]), plan["old_binding_text"])
+            _atomic_text(Path(plan["descriptor_path"]), plan["old_descriptor_text"])
             if plan["old_policy_text"] is None:
                 Path(plan["policy_path"]).unlink(missing_ok=True)
             else:
@@ -238,13 +277,15 @@ def rollback_upgrade(plan: dict, receipt: dict, *, session_stopped: bool = False
             raise ProvisionError("The target session is not observably stopped")
         binding_path, policy_path = Path(plan["binding_path"]), Path(plan["policy_path"])
         if (sha_file(binding_path) != receipt.get("binding_sha256")
-                or sha_file(policy_path) != receipt.get("policy_sha256")):
+                or sha_file(policy_path) != receipt.get("policy_sha256")
+                or sha_file(Path(plan["descriptor_path"])) != receipt.get("descriptor_sha256")):
             raise ProvisionError("Installed pointers changed after upgrade; manual review required")
         allowed = {item["destination"]: item["sha256"] for item in plan["files"]}
         if any(allowed.get(entry.get("path")) != entry.get("sha256")
                for entry in receipt.get("created", [])):
             raise ProvisionError("Rollback receipt contains an unowned file")
         _atomic_text(binding_path, plan["old_binding_text"])
+        _atomic_text(Path(plan["descriptor_path"]), plan["old_descriptor_text"])
         if plan["old_policy_text"] is None:
             policy_path.unlink(missing_ok=True)
         else:

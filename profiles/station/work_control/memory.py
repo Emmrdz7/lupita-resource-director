@@ -338,7 +338,7 @@ def _mirror_durable(project: str, kind: str, content: str) -> None:
                 delivery = bridge.flush(project, max_items=1)
                 _LAST_MEMORY_DELIVERY[project]["sent"] = int(delivery.get("sent", 0))
             else:
-                delivery = bridge.schedule_delivery(project)
+                delivery = bridge.schedule_delivery(project, event_id=event_id)
                 _LAST_MEMORY_DELIVERY[project]["scheduled"] = bool(delivery.get("scheduled"))
     except Exception:
         _LAST_MEMORY_DELIVERY[project] = {"enqueue_category": "memory_unavailable", "queued": False}
@@ -744,7 +744,12 @@ def build_context(project, *, mode, query='', max_chars=None):
                 'actual_chars': 0, 'context': '', 'search': None, 'evidence_reserve': 0,
                 'automatic_context_enabled': False, 'obsidian': {'category': 'disabled_for_project'}}
     vault_budget = min(1400, budget // 2)
-    vault = bridge.retrieve(project_id, query=query, max_chars=vault_budget, wait_for_refresh=False)
+    from .security import redact_secrets
+    # Tasks can be long; the selective search API accepts at most 240 chars.
+    # Sending the full task previously made all larger requests invalid.
+    search_query = " ".join(redact_secrets(str(query))[0].split())[:240]
+    vault = bridge.retrieve(project_id, query=search_query, max_chars=vault_budget,
+                            wait_for_refresh=str(mode).lower() not in {'meeting', 'live'})
     sections, sources = [], []
     context = str(vault.get('context', ''))[:vault_budget]
     if context:
@@ -781,11 +786,68 @@ def build_context(project, *, mode, query='', max_chars=None):
             sections.append('## ' + name + '\n' + text)
             sources.append(name)
     rendered = '\n\n'.join(sections)[:budget]
+    try:
+        from .service_telemetry import active_correlation, record, safe_token
+        record('obsidian', 'context_attached', correlation_id=active_correlation(),
+               project=safe_token(project_id), available=bool(context),
+               category=safe_token(str(vault.get('category', 'unknown'))),
+               from_cache=bool(vault.get('from_cache')))
+    except Exception:
+        pass
     return {'project': project_id, 'mode': mode.lower(), 'query': query,
             'max_chars': budget, 'actual_chars': len(rendered), 'context': rendered,
             'search': None, 'evidence_reserve': 0, 'automatic_context_enabled': True,
             'context_sources': sources, 'context_kind': 'own-dated-continuity',
             'obsidian': {key: value for key, value in vault.items() if key != 'context'}}
+
+
+def record_execution_memory(project, *, packet_id, state, exit_code, result_dir,
+                            verification_status, outbox_promoted=False):
+    """Persist a dated execution receipt, never promote a model's claims.
+
+    The normal verified outbox path owns factual checkpoint/handoff updates.
+    This independent topic makes failures and unverified returns discoverable
+    without copying prompts, outputs, transcripts or overwriting project STATE.
+    """
+    try:
+        project_id = normalize_project(project)
+        from .obsidian_bridge import default_bridge
+        bridge = default_bridge()
+        if bridge.settings.get('automatic_persistence', True) is not True:
+            return {'queued': False, 'category': 'automatic_persistence_disabled'}
+        token = str(packet_id)
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', token):
+            raise ValueError('invalid_packet_id')
+        phase = str(state)
+        verification = str(verification_status)
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', phase + '') or not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', verification):
+            raise ValueError('invalid_receipt')
+        if type(exit_code) is not int and exit_code is not None:
+            raise ValueError('invalid_exit_code')
+        from .project_binding import plain_path
+        path = plain_path(Path(result_dir).absolute() / 'result.json')
+        allowed = {bridge.root / 'results' / project_id / token / 'result.json',
+                   bridge.root / 'projects' / project_id / 'results' / token / 'result.json'}
+        if path not in allowed or not path.is_file():
+            return {'queued': False, 'category': 'result_evidence_missing'}
+        observed = json.loads(path.read_text(encoding='utf-8-sig'))
+        if (observed.get('packet_id') != token or observed.get('state') != phase
+                or observed.get('exit_code') != exit_code):
+            return {'queued': False, 'category': 'result_evidence_mismatch'}
+        text = (f'Execution receipt for project {project_id}; packet {token}. '
+                f'Process state: {phase}; exit code: {exit_code}; independent verification: {verification}. '
+                f'Verified factual outbox promoted: {bool(outbox_promoted)}. '
+                f'Evidence: {path}. This records execution, not acceptance of worker claims. '
+                'Read the evidence before retrying an uncertain operation.')
+        event_id = 'execution-' + hashlib.sha256(token.encode()).hexdigest()
+        queued = bridge.enqueue(project_id, 'knowledge',
+            {'topic': 'CLI latest execution', 'knowledge': text},
+            event_id=event_id, approved=True, verified=False,
+            source_updated=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat())
+        delivery = bridge.schedule_delivery(project_id, event_id=event_id) if queued.get('queued') else {}
+        return {**queued, 'scheduled': bool(delivery.get('scheduled'))}
+    except Exception:
+        return {'queued': False, 'category': 'execution_memory_unavailable'}
 
 
 def _tail_bounded(value: str, max_chars: int) -> str:

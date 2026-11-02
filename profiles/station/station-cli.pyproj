@@ -18,6 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="cli\ai_resource_status.py" />
+    <Compile Include="cli\private_jev_status.py" />
     <Compile Include="cli\private_memory_status.py" />
     <Compile Include="cli\project_director_hook.py" />
     <Compile Include="cli\remote_observer.py" />

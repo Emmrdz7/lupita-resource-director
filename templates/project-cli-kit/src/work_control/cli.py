@@ -554,6 +554,10 @@ def _should_two_stage(packet: TaskPacket, strategy: str, execution_budget=None) 
         return False
     if strategy == "two-stage":
         return packet.mode in {"build", "critical"}
+    if packet.route.get("selection_authority") == "jev":
+        # Do not discard an AI-selected worker and spend two more decisions
+        # because the legacy heuristic independently requested extra planning.
+        return False
     from .execution_cost_policy import optional_stage_requirement
     if not optional_stage_requirement(packet)["allowed"]:
         return False
@@ -734,6 +738,13 @@ def _run_managed_do(args: argparse.Namespace, *, as_json: bool, headless_worker:
     )
 
     packet.phase_times["preparation_seconds"] = round(time.monotonic()-request_started, 3)
+    if not as_json:
+        selected = packet.route.get("selected", {})
+        if packet.route.get("selection_authority") == "jev":
+            print("DIRECTOR: JEV AI | PROGRAMATICO: SHADOW (aprendizaje, sin relevo automatico)", flush=True)
+        print("RECURSO: " + str(selected.get("pool", "unknown")) + " | "
+              + str(selected.get("model", "unknown")) + " | esfuerzo "
+              + str(selected.get("effort", "unknown")), flush=True)
     from .director_advice import prepare_advice
     prepare_advice(packet, execution_budget=args._execution_budget)
 

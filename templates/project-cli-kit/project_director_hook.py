@@ -144,7 +144,9 @@ def handle(payload, event, descriptor, bridge, *, now=None):
                            f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{wrapper}" delegate --project {project} '
                            '--task-file <own UTF-8 inbox task> --mode auto --complexity auto --strategy auto. '
                            "Do not force a provider, lower a quality floor, buy usage or treat a model answer as VERIFIED. "
-                           "Jev may advise within configured guards; failures fall back to rules. Trivial replies stay here. "
+                           "Jev is the AI resource director and chooses the account, model and effort. "
+                           "The programmatic selector is SHADOW only: it learns from recorded Jev choices and execution outcomes, "
+                           "but cannot take over on a Jev failure. Report the actual blocking status. Trivial replies stay here. "
                            "Browser actions use only the project's exact configured profile. Outgoing messages and MFA remain manual. "
                            "After meaningful work save one distilled factual checkpoint through the same wrapper with "
                            f'checkpoint --project {project} --summary <actual change> --next-step <next action> '

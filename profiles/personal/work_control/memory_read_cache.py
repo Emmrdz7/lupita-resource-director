@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import time
@@ -136,11 +137,14 @@ class ReadCache:
             temporary.unlink(missing_ok=True)
         return True
 
-    def schedule(self, project, query, max_chars, operation="read"):
+    def schedule(self, project, query, max_chars, operation="read", event_id=None):
         """One bounded child per project/settings/operation; no query in argv."""
         now, token = time.time(), uuid.uuid4().hex
         try:
             if not self._allowed(project) or operation not in {"read", "delivery"}:
+                return False
+            if event_id is not None and (operation != "delivery" or not isinstance(event_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}", event_id)):
                 return False
             with self.db(write=True) as c:
                 c.execute("BEGIN IMMEDIATE")
@@ -154,7 +158,7 @@ class ReadCache:
                 raise ValueError("worker_unavailable")
             job = json.dumps({"root": str(self.root), "settings_hash": self.signature, "project": project,
                               "query": query, "max_chars": max_chars, "token": token, "operation": operation,
-                              "config_path": str(self.config_path)})
+                              "config_path": str(self.config_path), "event_id": event_id})
             env = {k: os.environ[k] for k in ("SYSTEMROOT", "SystemRoot", "WINDIR", "TEMP", "TMP") if k in os.environ}
             env["PYTHONUTF8"] = "1"
             child = subprocess.Popen([str(python), "-B", str(worker)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
