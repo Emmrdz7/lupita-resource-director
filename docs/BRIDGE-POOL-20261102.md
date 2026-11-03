@@ -217,3 +217,28 @@ preserve the result and stop paid retries. If verified, complete one new synthet
 consultation per active advisor, then one Jev-to-advisor-to-worker acceptance with
 scoped context and a verified local result. Do not resend the uncertain request.
 **Those live acceptance steps remain blocked, not completed.**
+
+### Independent connector candidate (awaiting explicit browser authorization)
+
+Chrome DevTools MCP 1.12.0 is pinned and prepared, inactive, at
+`C:\AI-Control\web-chat-bridge\candidates\chrome-devtools-1.12.0`.
+The official registry integrity is preserved in its package-lock. Node22.21.0
+and Chrome156.0.8078.76 satisfy its documented requirements. MCP initialize and
+tools/list succeeded (15 tools, exit0); no tools/call, browser attachment, model
+call or web consultation was performed. See candidate acceptance.json and README.
+
+The [official connection flow](https://developer.chrome.com/docs/devtools/agents/get-started/configuration)
+requires enabling remote debugging and approving a Chrome connection. The user
+was asked for informed consent for the personal profile; that answer is pending.
+Root's attempt to open chrome://inspect/#remote-debugging was rejected by URL
+policy. Do not open it using shell, native UI, CDP or another workaround; user
+must navigate there manually. No runtime permissions were altered.
+
+This is a candidate, not a working replacement: autoConnect does not prove the
+personal-profile identity or domain isolation. Verify scope before page content
+access. The strict candidate flags remove snapshots/screenshots along with other
+debugging tools; implement a narrow observation/action allowlist before real
+integration. Do not apply a profile-wide URL filter that could disrupt unrelated
+tabs. Keep existing Work denial evidence; a different authorized backend would
+need its own health evidence. Only migrate production after its actual
+Jev-to-advisor-to-worker round trip is verified.
