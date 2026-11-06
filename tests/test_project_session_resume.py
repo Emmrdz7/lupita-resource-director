@@ -2,6 +2,7 @@
 import hashlib
 from contextlib import closing
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -64,6 +65,7 @@ class ProjectSessionResumeTests(unittest.TestCase):
             connection.executemany("INSERT INTO steps VALUES (?)", ((i,) for i in range(4385)))
         self.log.write_text(self.native_log(), encoding="utf-8")
         registry = load_module("resume_fixture_registry", RUNTIME / "remote_registry.py")
+        registry.PROJECTS = frozenset({"tcna"})
         stderr = load_module("resume_fixture_filter", RUNTIME / "stderr_filter.py")
         with patch.dict(sys.modules, {"remote_registry": registry, "stderr_filter": stderr}):
             self.launcher = load_module("resume_fixture_launcher", RUNTIME / "session_launcher.py")
@@ -181,6 +183,114 @@ class ProjectSessionResumeTests(unittest.TestCase):
         self.assertIsNone(self.launcher.verify_conversation(self.conversation, self.workspace))
         with self.assertRaises(ValueError):
             self.launcher.verify_conversation(self.conversation, self.base / "RPM Workspace")
+
+    def test_invalid_workspace_metadata_is_a_controlled_validation_error(self):
+        own_uri = self.workspace.as_uri()
+        invalid = (None, "", "[", "null", "42", "false", "{}",
+                   json.dumps(own_uri), json.dumps([None]),
+                   json.dumps([own_uri, None]), json.dumps([own_uri, 12]),
+                   json.dumps([own_uri, {}]))
+        for value in invalid:
+            with self.subTest(value=value):
+                self.set_summary(value)
+                with self.assertRaises(ValueError) as error:
+                    self.launcher.verify_conversation(self.conversation, self.workspace)
+                self.assertNotIsInstance(error.exception, json.JSONDecodeError)
+
+    def test_native_proof_cannot_override_nonempty_or_null_workspace_metadata(self):
+        registry = self.control / "runtime/remote-control.json"
+        registry.write_text(json.dumps({"sessions": {"tcna": self.record}}), encoding="utf-8")
+        args = SimpleNamespace(project="tcna", conversation="", control_root=self.control)
+        for value in (None, "[", "null", "{}", "[]",
+                      json.dumps([(self.base / "RPM Workspace").as_uri()])):
+            with self.subTest(value=value):
+                self.set_summary(value)
+                with patch.object(self.launcher.subprocess, "Popen") as popen:
+                    with self.assertRaises(ValueError):
+                        self.launcher.run(args, self.workspace, self.runtime)
+                    popen.assert_not_called()
+
+    def test_retained_proof_can_survive_missing_latest_session_log(self):
+        record = {**self.record, "session_token": "b" * 32, "pid": self.pid + 1,
+                  "log_file": str(self.runtime / ("20261103T180000-" + "b" * 32 + ".log")),
+                  "started_utc": "2026-11-03T18:00:10+00:00",
+                  "conversation_proof": dict(self.record)}
+        self.assertFalse(Path(record["log_file"]).exists())
+        original = json.dumps(record, sort_keys=True)
+        self.assertIsNone(self.verify_native(record))
+        self.assertEqual(json.dumps(record, sort_keys=True), original)
+        with self.assertRaises(ValueError):
+            self.verify_native(record, workspace=self.base / "RPM Workspace")
+
+    def test_retained_proof_must_match_outer_conversation_and_cannot_fallback(self):
+        foreign = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        invalid = (
+            {**self.record, "conversation_proof": {**self.record, "conversation_id": foreign}},
+            {**self.record, "conversation_id": foreign, "conversation_proof": dict(self.record)},
+            *({**self.record, "conversation_proof": value} for value in (None, {}, [], "invalid")),
+        )
+        for record in invalid:
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                self.verify_native(record)
+
+    def test_missing_native_proof_log_does_not_scan_other_logs_or_launch(self):
+        registry = self.control / "runtime/remote-control.json"
+        registry.write_text(json.dumps({"sessions": {"tcna": self.record}}), encoding="utf-8")
+        # Another log with the same content must not replace the specifically bound evidence.
+        (self.runtime / "unbound.log").write_bytes(self.log.read_bytes())
+        self.log.unlink()
+        args = SimpleNamespace(project="tcna", conversation="", control_root=self.control)
+        before = registry.read_bytes()
+        with patch.object(self.launcher.subprocess, "Popen") as popen:
+            with self.assertRaises(ValueError):
+                self.launcher.run(args, self.workspace, self.runtime)
+            popen.assert_not_called()
+        self.assertEqual(registry.read_bytes(), before)
+
+    def test_two_failed_child_starts_preserve_verified_proof_and_all_saved_steps(self):
+        registry = self.control / "runtime/remote-control.json"
+        peer = {"conversation_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "marker": "untouched"}
+        registry.write_text(json.dumps({"sessions": {"tcna": self.record, "rpminc": peer}}), encoding="utf-8")
+        paths = (self.database, self.saved, self.log)
+        before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+        args = SimpleNamespace(project="tcna", conversation="", control_root=self.control)
+        for index in (1, 2):
+            with open(os.devnull, "rb") as stderr:
+                child = SimpleNamespace(pid=self.pid + index, stderr=stderr, wait=lambda **kwargs: 3)
+                with patch.object(self.launcher.shutil, "which", return_value="fixture-agy.exe"), \
+                        patch.object(self.launcher.subprocess, "Popen", return_value=child) as popen, \
+                        patch.object(self.launcher.signal, "signal"):
+                    self.assertEqual(self.launcher.run(args, self.workspace, self.runtime), 3)
+                command = popen.call_args.args[0]
+                self.assertEqual(command[command.index("--conversation") + 1], self.conversation)
+                self.assertEqual(popen.call_args.kwargs["cwd"], self.workspace)
+            saved_registry = json.loads(registry.read_text(encoding="utf-8"))
+            row = saved_registry["sessions"]["tcna"]
+            self.assertEqual(row["conversation_id"], self.conversation)
+            self.assertEqual(row["pid"], self.pid + index)
+            self.assertEqual(row["exit_code"], 3)
+            self.assertEqual(row["connection_status"], "stopped")
+            self.assertFalse(Path(row["log_file"]).exists())
+            self.assertEqual(row["conversation_proof"], self.record)
+            self.assertEqual(saved_registry["sessions"]["rpminc"], peer)
+            self.assertIsNone(self.verify_native(row))
+        self.assertEqual(before, {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths})
+        with closing(sqlite3.connect(self.saved)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM steps").fetchone()[0], 4385)
+
+    def test_exported_main_reports_missing_proof_without_traceback_or_new_session(self):
+        registry = self.control / "runtime/remote-control.json"
+        registry.write_text(json.dumps({"sessions": {"tcna": self.record}}), encoding="utf-8")
+        self.log.unlink()
+        stderr = io.StringIO()
+        argv = ["project_launcher.py", "--project", "tcna", "--control-root", str(self.control)]
+        with patch.object(self.launcher, "ROOTS", {"tcna": self.workspace}), \
+                patch.object(sys, "argv", argv), patch.object(sys, "stderr", stderr), \
+                patch.object(self.launcher.subprocess, "Popen") as popen:
+            self.assertEqual(self.launcher.main(), 2)
+            popen.assert_not_called()
+        self.assertTrue(stderr.getvalue().strip())
+        self.assertNotIn("Traceback", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@
     },
     {
       "path": "chat/session-runtime/session_launcher.py",
-      "sha256": "1b60921a00aa535de28885b23f4b6a116a778ba1f47bf943e760920580276fae"
+      "sha256": "997353bf3632815d736886489919d6965368d0274d524df9411a0c26df7de903"
     },
     {
       "path": "chat/session-runtime/stderr_filter.py",

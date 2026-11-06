@@ -75,7 +75,16 @@ def verify_conversation(conversation: str, root: Path) -> None:
     database = Path.home() / ".gemini/antigravity-cli/conversation_summaries.db"
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2)) as connection:
         row = connection.execute("SELECT workspace_uris, killed FROM conversation_summaries WHERE conversation_id=?", (conversation,)).fetchone()
-    if not row or row[1] or root.as_uri().casefold() not in [str(value).casefold().rstrip("/") for value in json.loads(row[0])]:
+    if not row or row[1]:
+        raise ValueError("Conversation does not belong to this project or is unavailable")
+    try:
+        workspaces = json.loads(row[0])
+    except (TypeError, ValueError):
+        raise ValueError("Saved conversation has no valid workspace metadata") from None
+    if (not isinstance(workspaces, list)
+            or not all(isinstance(value, str) for value in workspaces)
+            or root.as_uri().casefold().rstrip("/") not in
+            [value.casefold().rstrip("/") for value in workspaces]):
         raise ValueError("Conversation does not belong to this project or is unavailable")
     if not (database.parent / "conversations" / (conversation + ".db")).is_file():
         raise ValueError("Saved conversation is unavailable")
@@ -112,6 +121,24 @@ def verify_fresh_conversation(conversation: str, root: Path, monitor: Connection
     return "workspace_database"
 
 
+def native_conversation_proof(record: dict) -> dict:
+    """Keep verified conversation ownership separate from a process attempt.
+
+    Legacy records used the current process log as their only proof. Carry that
+    evidence forward, never the unverified log of a subsequent failed startup.
+    Callers must validate this proof before storing or using it.
+    """
+    if not isinstance(record, dict):
+        raise ValueError("Saved native conversation binding is unavailable")
+    proof = record.get("conversation_proof", record)
+    if (not isinstance(proof, dict)
+            or proof.get("conversation_id") != record.get("conversation_id")):
+        raise ValueError("Saved native proof belongs to a different conversation")
+    return {key: proof.get(key) for key in (
+        "conversation_binding", "conversation_id", "session_token", "pid",
+        "log_file", "started_utc")}
+
+
 def verify_registered_fresh_conversation(conversation: str, root: Path,
                                          runtime: Path, record: dict) -> None:
     """Resume only an own previously registered empty native conversation."""
@@ -119,12 +146,17 @@ def verify_registered_fresh_conversation(conversation: str, root: Path,
             or record.get("conversation_id") != conversation
             or str(uuid.UUID(conversation)) != conversation):
         raise ValueError("Saved native conversation binding is unavailable")
+    record = native_conversation_proof(record)
+    if record.get("conversation_binding") != "native_fresh_log":
+        raise ValueError("Saved native conversation proof is unavailable")
     token, pid = record.get("session_token"), record.get("pid")
     if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token)
             or type(pid) is not int or not 0 < pid <= 0xFFFFFFFF):
         raise ValueError("Saved native session identity is invalid")
     runtime = runtime.absolute()
-    log = Path(record.get("log_file", "")).absolute()
+    if not isinstance(record.get("log_file"), str):
+        raise ValueError("Saved native conversation log is unavailable")
+    log = Path(record["log_file"]).absolute()
     if log.parent != runtime or log.resolve() != log or runtime.resolve() != runtime:
         raise ValueError("Saved native log is outside this session")
     for path in (log, *log.parents):
@@ -133,19 +165,25 @@ def verify_registered_fresh_conversation(conversation: str, root: Path,
     matched = re.fullmatch(r"([0-9]{8}T[0-9]{6})-" + token + r"\.log", log.name)
     if matched is None:
         raise ValueError("Saved native log/session token mismatch")
-    started = datetime.fromisoformat(record.get("started_utc", ""))
+    if not isinstance(record.get("started_utc"), str):
+        raise ValueError("Saved native session time is invalid")
+    started = datetime.fromisoformat(record["started_utc"])
     stamped = datetime.strptime(matched.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
     if started.tzinfo is None or not 0 <= (started.astimezone(timezone.utc) - stamped).total_seconds() <= 60:
         raise ValueError("Saved native log/session time mismatch")
-    if log.stat().st_size > 8 * 1024 * 1024:
-        raise ValueError("Saved native log exceeds verification budget")
-    monitor = ConnectionMonitor(pid, str(root), conversation)
-    for _ in range(8):
-        state = monitor.poll(log)
-        if monitor.offset == log.stat().st_size:
-            break
-    else:
-        raise ValueError("Saved native log could not be fully verified")
+    try:
+        if log.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("Saved native log exceeds verification budget")
+        monitor = ConnectionMonitor(pid, str(root), conversation)
+        for _ in range(8):
+            state = monitor.poll(log)
+            if monitor.offset == log.stat().st_size:
+                break
+        else:
+            raise ValueError("Saved native log could not be fully verified")
+    except OSError:
+        raise ValueError("Saved conversation evidence is unavailable; history was preserved. "
+                         "Restore its verified session binding before resuming.") from None
     if (monitor.conversations != {conversation} or not state.get("url")
             or state.get("connection_status") not in {"connected", "reconnecting", "disconnected"}):
         raise ValueError("Saved native log does not prove this project/conversation")
@@ -157,6 +195,16 @@ def verify_registered_fresh_conversation(conversation: str, root: Path,
 
 
 def main() -> int:
+    # Sealed project entries import main(), so handling errors only in this
+    # module's __main__ block leaves the desktop launcher with a traceback.
+    try:
+        return _main()
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+        print(f"Terminal launcher: {error}", file=sys.stderr)
+        return 2
+
+
+def _main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", choices=ROOTS, required=True)
     parser.add_argument("--conversation", default="")
@@ -217,6 +265,7 @@ def run(args, root: Path, runtime: Path) -> int:
               "started_utc": datetime.now(timezone.utc).isoformat(), "log_file": str(log)}
     if native_resume:
         record["conversation_binding"] = "native_fresh_log"
+        record["conversation_proof"] = native_conversation_proof(previous_record)
     if not update_session(args.control_root, args.project, record):
         child.terminate()
         child.wait(timeout=5)
@@ -247,6 +296,8 @@ def run(args, root: Path, runtime: Path) -> int:
                         record["conversation_binding"] = verify_fresh_conversation(
                             candidate, root, monitor, state, log, child.pid)
                         record["conversation_id"] = candidate
+                        if record["conversation_binding"] == "native_fresh_log":
+                            record["conversation_proof"] = native_conversation_proof(record)
                 if not record["conversation_id"]:
                     continue
                 changed = connection_record(record, state)
