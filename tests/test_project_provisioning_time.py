@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import importlib
 import importlib.util
 import json
 import os
@@ -159,6 +160,55 @@ class ProvisioningTimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(provision.ProvisionError, "Invalid plan creation timestamp"):
                     self.apply(plan)
         self.memory.assert_not_called()
+
+    def test_new_project_has_working_private_jev_authority_without_copying_secrets(self):
+        global_config = self.control / "config/jev.json"
+        self.write(global_config, {"enabled": False, "mode": "guarded",
+                                  "api_key": "SYNTHETIC-SECRET-DO-NOT-COPY",
+                                  "unknown_future_field": "PRIVATE-FIXTURE-VALUE"})
+        original_shared = global_config.read_bytes()
+        plan = self.plan()
+        self.assertNotIn(b"SYNTHETIC-SECRET-DO-NOT-COPY", provision.canonical(plan))
+        self.assertNotIn(b"PRIVATE-FIXTURE-VALUE", provision.canonical(plan))
+        self.apply(plan)
+        private = self.control / "projects/fixture/config"
+        settings = json.loads((private / "jev.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["director_projects"], ["fixture"])
+        self.assertFalse(settings["automatic_promotion"])
+        self.assertFalse(settings["auto_promote_to_guarded"])
+        self.assertEqual(settings["request_total_timeout_seconds"], 10.0)
+        self.assertEqual(global_config.read_bytes(), original_shared)
+        references = json.loads((private / "shared-resources.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(references["jev_config_ref"]), private / "jev.json")
+
+        # Load the real runtime, while all configuration and state remain inside
+        # the disposable project. No credential decryption or provider calls.
+        package = "provisioned_jev_fixture"
+        source = FORMAL / "src/work_control"
+        spec = importlib.util.spec_from_file_location(package, source / "__init__.py",
+                                                     submodule_search_locations=[str(source)])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[package] = module
+        spec.loader.exec_module(module)
+        try:
+            config = importlib.import_module(package + ".config")
+            with patch.object(config, "config_dir", return_value=private), \
+                    patch.object(config, "control_root", return_value=self.control):
+                router = importlib.import_module(package + ".jev_router")
+                director = importlib.import_module(package + ".jev_director")
+                self.assertTrue(director.enabled("fixture"))
+                self.assertFalse(director.enabled("another-project"))
+                loaded = router.load_config()
+                self.assertEqual(router.effective_mode(loaded, {"fixture": True}), "director")
+                self.assertEqual(loaded["api_url"], router.DEFAULT_CONFIG["api_url"])
+                self.assertEqual(loaded["model"], router.DEFAULT_CONFIG["model"])
+                self.assertEqual(router._secret_path(),
+                                 self.control / "secrets/typesafe-api-key.dpapi")
+                self.assertFalse(router._secret_path().exists())
+        finally:
+            for name in list(sys.modules):
+                if name == package or name.startswith(package + "."):
+                    del sys.modules[name]
 
 
 if __name__ == "__main__":

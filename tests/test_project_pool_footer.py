@@ -113,14 +113,24 @@ class BindingFooterTests(unittest.TestCase):
                 'manifest_sha256': manifest_hash}}})
         return release
 
-    def test_all_four_use_sealed_binding_for_cwd_only_and_workspace_callbacks(self):
-        for project in ('rpminc', 'personal', 'station', 'tcna'):
+    def test_existing_and_new_projects_use_sealed_binding_for_native_callbacks(self):
+        for project in ('rpminc', 'personal', 'station', 'tcna', 'smurfit', 'next-project'):
             release = self.bind(project)
             for payload in ({'cwd': str(self.workspace)},
                             {'workspace': {'project_dir': str(self.workspace)}}):
                 with self.subTest(project=project, payload=payload):
                     result = dispatcher.authoritative_binding_route(payload, self.root)
                     self.assertEqual(release/'statusline/ai_resource_status.py', result[0])
+
+    def test_new_project_requires_own_sealed_identity_and_legacy_trr_is_unchanged(self):
+        for project in ('trr', 'therealreal'):
+            self.bind(project)
+            self.assertIsNone(dispatcher.authoritative_binding_route({'cwd': str(self.workspace)}, self.root))
+        release = self.bind('smurfit')
+        self.assertIsNone(dispatcher.authoritative_binding_route(
+            {'cwd': str(self.root/'another-project'), 'workspace': {'project_dir': str(self.workspace)}}, self.root))
+        (release/'statusline/ai_resource_status.py').write_text('modified')
+        self.assertIsNone(dispatcher.authoritative_binding_route({'cwd': str(self.workspace)}, self.root))
 
     def test_cross_project_hint_or_modified_code_rejected(self):
         release = self.bind('tcna')

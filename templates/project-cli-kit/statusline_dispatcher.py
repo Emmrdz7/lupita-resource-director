@@ -142,7 +142,9 @@ def authoritative_binding_route(payload, root=ROOT):
     declared = path_key(workspace.get('project_dir')) if workspace.get('project_dir') else None
     matches = []
     for project, record in records.items():
-        if project not in {'rpminc', 'personal', 'station', 'tcna'} or not isinstance(record, dict):
+        if (not isinstance(project, str) or project in {'trr', 'therealreal'}
+                or not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', project)
+                or not isinstance(record, dict)):
             continue
         expected = path_key(record.get('root'))
         if expected is None:

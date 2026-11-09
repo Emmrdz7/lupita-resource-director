@@ -204,6 +204,37 @@ def main() -> int:
         return 2
 
 
+def acquire_launcher_lock(guard) -> bool:
+    """Lock byte zero without reading a byte another launcher already owns.
+
+    Windows allows locks beyond EOF, so an empty new lock file needs no writes.
+    Check the native error to distinguish real contention from access failures.
+    Closing the guard releases this process's lock.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class Overlapped(ctypes.Structure):
+        _fields_ = [("Internal", ctypes.c_size_t), ("InternalHigh", ctypes.c_size_t),
+                    ("Offset", wintypes.DWORD), ("OffsetHigh", wintypes.DWORD),
+                    ("hEvent", wintypes.HANDLE)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                 wintypes.DWORD, wintypes.DWORD,
+                                 ctypes.POINTER(Overlapped))
+    kernel.LockFileEx.restype = wintypes.BOOL
+    offset = Overlapped()
+    # LOCKFILE_FAIL_IMMEDIATELY | LOCKFILE_EXCLUSIVE_LOCK; byte range [0, 1).
+    if kernel.LockFileEx(msvcrt.get_osfhandle(guard.fileno()), 3, 0, 1, 0,
+                         ctypes.byref(offset)):
+        return True
+    error = ctypes.get_last_error()
+    if error == 33:  # ERROR_LOCK_VIOLATION, not generic permission denied.
+        return False
+    raise ctypes.WinError(error)
+
+
 def _main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", choices=ROOTS, required=True)
@@ -216,16 +247,10 @@ def _main() -> int:
     runtime.mkdir(parents=True, exist_ok=True)
     # The lock remains open for the full lifetime; two launchers cannot share a project.
     with (runtime / "launcher.lock").open("a+b") as guard:
-        guard.seek(0)
-        if guard.read(1) == b"":
-            guard.write(b"0")
-            guard.flush()
-        guard.seek(0)
-        try:
-            msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            print("This project's terminal is already open. Use its existing window.", file=sys.stderr)
-            return 2
+        if not acquire_launcher_lock(guard):
+            print("This project's terminal is already open or starting. Use its existing window.",
+                  file=sys.stderr)
+            return 0
         return run(args, root, runtime)
 
 

@@ -1,7 +1,7 @@
 Reusable project CLI factory and updater, version 3.1.0
 
 This kit creates a new, private CLI from a sealed controller with the shared
-owner resource director, three Codex member pools, Jev guards and bounded
+owner resource pools, a project-local Jev AI director and bounded
 Work-Memory. The factory path does not change TRR, existing projects or the
 global release; the separate updater targets only an explicitly named CLI.
 

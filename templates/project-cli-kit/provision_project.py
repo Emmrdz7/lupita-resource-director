@@ -216,6 +216,14 @@ def make_plan(project,name,root,*,control_root=DEFAULT_CONTROL,kit_dir=None,plan
     json_file(config/'jev-director.json',{'schema':1,'project':project,'enabled':True,
         'authority':'jev','programmatic_mode':'shadow','automatic_promotion':False,
         'rule':'Jev selects one operational worker; deterministic ranking is observation only and never an automatic fallback.'})
+    # jev_router reads only this project's config. Do not inherit a legacy
+    # global guarded/off mode or copy arbitrary shared fields/credentials.
+    # Omitted transport/budget defaults come from jev_router.DEFAULT_CONFIG;
+    # its credential resolver retains the owner's existing DPAPI reference.
+    json_file(config/'jev.json',{'version':1,'enabled':True,'mode':'director',
+        'director_projects':[project],'automatic_promotion':False,
+        'auto_promote_to_guarded':False,'request_total_timeout_seconds':10.0,
+        'api_url':'https://api.typesafe.ai/v1/systemone','model':'jev-latest'})
     json_file(config/'bridge-client-template.json',{'schema':1,'allowed_projects':[project],
         'workspace_root':str(root),'binding':{'browser_family':None,'profile_name':None,'extension_instance_id':None},
         'automatic_routing':False,'web_quota':'not_reported','max_prompt_chars':12000,'timeout_seconds':180,
@@ -242,7 +250,7 @@ def make_plan(project,name,root,*,control_root=DEFAULT_CONTROL,kit_dir=None,plan
         'accounts_ref':str(control/'config/codex-accounts.json'),
         'routing_ref':str(control/'config/routing.json'),'usage_ref':str(control/'config/usage.json'),
         'resource_balancer_ref':str(control/'config/resource-balancer.json'),
-        'jev_config_ref':str(control/'config/jev.json'),'quota_accounting_ref':str(control/'runtime'),
+        'jev_config_ref':str(config/'jev.json'),'quota_accounting_ref':str(control/'runtime'),
         'no_fresh_budget_on_project_creation':True})
     hook=release/'project_director_hook.py'
     json_file(config/'frontdoor.json',{'schema':1,'project':project,'enabled':True,
