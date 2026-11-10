@@ -150,7 +150,7 @@ class Bridge:
             last = connection.execute("SELECT id,status,result,updated_at FROM jobs WHERE " + scope + " ORDER BY updated_at DESC LIMIT 1", projects).fetchone()
         return {
             "providers": [provider] if provider else list(PROVIDERS),
-            "allowed_projects": self.config["allowed_projects"], "transport": "codex-cua-existing-extension",
+            "allowed_projects": self.config["allowed_projects"], "transport": self.config.get("transport", "codex-cua-existing-extension"),
             "binding": self.config["binding"], "jobs": counts,
             "last_request": dict(last) | {"result": None} if last else None,
             "web_quota": "not_reported", "automatic_routing": False,
@@ -161,7 +161,7 @@ class Bridge:
                 "quota": "not_reported", "alias_of": item.get("alias_of"), "seat_note": item.get("seat_note"),
                 "seat_type": item.get("seat_type"), "seat_status": item.get("seat_status"), "seat_verified_at": item.get("seat_verified_at")}
                 for key, item in self.config["advisors"].items() if provider is None or item["provider"] == provider},
-            "verified_accounts": False, "note": "La sesión y el modelo web se verifican durante cada handoff. El mensajero consume cuota Codex; ahorro no garantizado.",
+            "verified_accounts": False, "note": ("La cuenta y el modo se comprueban en cada handoff; DevTools no consume tokens de mensajero." if self.config.get("transport") == "chrome-devtools-mcp" else "La sesión y el modelo web se verifican durante cada handoff. El mensajero consume cuota Codex; ahorro no garantizado."),
         }
 
     def submit(self, project, provider, prompt, deep_think=True, request_id=None, advisor=None, worker_timeout_seconds=None):
@@ -296,6 +296,7 @@ class Bridge:
                     raise BridgeError("La respuesta carece de evidencia del navegador.")
             result = {key: value for key, value in result.items() if key in {
                 "status", "answer", "reason", "source", "evidence", "tab_id", "observed_at", "elapsed_seconds", "usage", "diagnostics",
+                "resume", "phase", "requested_mode", "pending_action",
             }}
         except Exception as exc:
             result = {"status": "unknown_effect", "reason": str(exc)[:500] + " No se reenviará automáticamente.", "answer": ""}

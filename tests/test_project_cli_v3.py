@@ -82,7 +82,11 @@ class ProjectCliV3Tests(unittest.TestCase):
                                                    "session_registry_root": str(scope)}}
             (scope / "project-descriptor.json").write_text(
                 json.dumps(descriptor), encoding="utf-8")
-            manifest = {"schema": 1, "release_id": "old", "project": "personal", "files": []}
+            (old_release / "project-descriptor.json").write_bytes(
+                (scope / "project-descriptor.json").read_bytes())
+            manifest = {"schema": 1, "release_id": "old", "project": "personal", "files": [
+                {"path": "project-descriptor.json",
+                 "sha256": upgrade.sha_file(old_release / "project-descriptor.json")}]}
             manifest_path = old_release / "release-manifest.json"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             old_binding = {"schema": 1, "id": "personal", "release_id": "old",

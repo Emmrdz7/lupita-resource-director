@@ -29,6 +29,13 @@ MAX_PACKET_BYTES = 1024 * 1024
 
 
 class ResearchBroker:
+    def _transport_matches(self, source):
+        if self.config.get("transport") == "chrome-devtools-mcp":
+            from devtools_worker import source_matches
+            return source_matches(source, self.config)
+        return (source.get("provider") == "codex-cua-extension"
+                and source.get("extension_instance_id") == self.config["binding"]["extension_instance_id"])
+
     def __init__(self, root, config=None, *, worker=None, resume_loader=None):
         self.bridge = Bridge(root, config)
         self.config = self.bridge.config
@@ -380,7 +387,7 @@ class ResearchBroker:
     def _validate_result(self, request, result):
         if not isinstance(result, dict) or result.get("status") not in STATES:
             raise BridgeError("Resultado research inválido.")
-        result = {k: v for k, v in result.items() if k in {"status", "answer", "quarantined_answer", "reason", "source", "evidence", "resume", "observed_at", "elapsed_seconds", "usage", "diagnostics", "citations", "pending_action"}}
+        result = {k: v for k, v in result.items() if k in {"status", "answer", "quarantined_answer", "reason", "source", "evidence", "resume", "observed_at", "elapsed_seconds", "usage", "diagnostics", "citations", "pending_action", "phase"}}
         answer = result.get("answer", "")
         if not isinstance(answer, str) or len(answer) > 200000:
             raise BridgeError("El informe excede el límite; no se trunca.")
@@ -408,8 +415,7 @@ class ResearchBroker:
                     source.get("profile_name") not in (None, binding["profile_name"]) or
                     evidence.get("profile_verified") is not True or
                     source.get("browser_family") != "chrome" or
-                    source.get("provider") != "codex-cua-extension" or
-                    source.get("extension_instance_id") != binding["extension_instance_id"]):
+                    not self._transport_matches(source)):
                 raise BridgeError("El informe no acredita su solicitud, modo, cuenta y navegador.")
             if result["status"] == "completed" and (not answer.strip() or evidence.get("verified") is not True):
                 raise BridgeError("El informe final carece de contenido o verificación.")
@@ -444,6 +450,11 @@ class ResearchBroker:
                         or not isinstance(partial.get("events_sha256"), str)
                         or not re.fullmatch(r"[a-f0-9]{64}", partial["events_sha256"])):
                     raise BridgeError("El envío parcial sólo se cierra con el UUID aislado, respuesta terminal y traza histórica exacta; no acredita una respuesta al dossier.")
+        if self.config.get("transport") == "chrome-devtools-mcp" and result["status"] in {"prepared", "completed"}:
+            from devtools_receipts import validate_native_receipt
+            native = {**result, **{key: request[key] for key in ("id", "project", "provider", "advisor", "requested_mode")}}
+            if not validate_native_receipt(native, self.config, bridge_root=self.bridge.root.parent):
+                raise BridgeError("El resultado nativo no coincide con sus recibos MCP preservados")
         return result
 
     def _validate_preparation(self, request, result):
@@ -465,8 +476,8 @@ class ResearchBroker:
                 or source.get("advisor") != request["advisor"] or source.get("account_email") != target.get("expected_email")
                 or source.get("workspace_name") != target["workspace_name"]
                 or source.get("profile_name") not in (None, binding["profile_name"])
-                or source.get("extension_instance_id") != binding["extension_instance_id"]
-                or source.get("browser_family") != "chrome" or source.get("provider") != "codex-cua-extension"
+                or not self._transport_matches(source)
+                or source.get("browser_family") != "chrome"
                 or not source.get("tab_id") or source.get("tab_id") != resume.get("tab_id")
                 or not isinstance(resume.get("thread_id"), str) or not resume["thread_id"]
                 or not isinstance(resume.get("contract_hash"), str) or not re.fullmatch(r"[a-f0-9]{64}", resume["contract_hash"])
@@ -496,8 +507,8 @@ class ResearchBroker:
                 or evidence.get("profile_verified") is not True or source.get("advisor") != request["advisor"]
                 or source.get("account_email") != target.get("expected_email") or source.get("workspace_name") != target["workspace_name"]
                 or source.get("profile_name") not in (None, binding["profile_name"])
-                or source.get("extension_instance_id") != binding["extension_instance_id"]
-                or source.get("browser_family") != "chrome" or source.get("provider") != "codex-cua-extension"
+                or not self._transport_matches(source)
+                or source.get("browser_family") != "chrome"
                 or not source.get("tab_id") or source.get("tab_id") != resume.get("tab_id")
                 or resume.get("submission_observed") is not True or resume.get("context_match") is not True):
             raise BridgeError("El plan no acredita su contenido, solicitud, cuenta, modo y pestaña.")

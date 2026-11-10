@@ -100,7 +100,7 @@ if ($Conversation) { $parameters += @('--conversation', $Conversation) }
 & @@START@@ @parameters
 exit $LASTEXITCODE
 """.replace('@@TITLE@@', ps_quote(descriptor['name'])).replace('@@WORKSPACE@@', ps_quote(descriptor['root'])).replace('@@START@@', ps_quote(scope / 'Start-Current-AI.ps1'))
-    put(launch_paths[project], launch_text)
+    put(launch_paths.get(project, scope / ('Start-' + project + '-AI.ps1')), launch_text)
     jev_path = scope / 'config/jev.json'
     old_jev = upgrade.read_json(jev_path if jev_path.is_file() else control / 'config/jev.json')
     old_jev.update(enabled=True, mode='director', director_projects=[project],
@@ -152,6 +152,11 @@ exit $LASTEXITCODE
         'Archive the complete verified delivery in the owning project, review it locally and store only a concise '
         'evidence-linked memory checkpoint through Obsidian MCP. Report actual web mode and sources observed; '
         'do not claim Pro, deep research, web quota or successful implementation without evidence.\n'
+        'For the native Chrome DevTools transport only bounded text advice mode `chat` is currently supported. '
+        'If the page is Work, report Work; a paid Pro subscription does not prove Pro mode was selected. '
+        'Do not enqueue Pro or Deep Research requests as though certified, or silently downgrade an explicit mode request. '
+        'If the browser/service session changes, report that fresh personal-profile enrollment is required; '
+        'do not adopt another tab by origin or reuse stale page IDs.\n'
     ).encode('utf-8')
     return changes
 
@@ -189,7 +194,7 @@ def apply(project: str, control: Path, evidence: Path) -> dict:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--project', required=True, choices=sorted(upgrade.TARGETS))
+    parser.add_argument('--project', required=True, help='Existing sealed project ID')
     parser.add_argument('--control-root', type=Path, default=Path(r'C:\AI-Control'))
     parser.add_argument('--evidence', type=Path, required=True)
     args = parser.parse_args()

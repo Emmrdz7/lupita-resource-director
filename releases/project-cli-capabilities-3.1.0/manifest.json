@@ -2,7 +2,7 @@
   "schema": 1,
   "release": "project-cli-capabilities-3.1.0",
   "artifact": "project-cli-capabilities-3.1.0.zip",
-  "artifact_sha256": "12064f582ab782b4745f9f6a7272a9eb1f8d88487d954c06c03ecb1f8ffa2c4f",
+  "artifact_sha256": "a4157cc7da42657ff9d766b4205960a1c774fea6f272f9a194630842df1feaf1",
   "targets": [
     "rpminc",
     "personal",
@@ -25,7 +25,7 @@
   "files": [
     {
       "path": "README.txt",
-      "sha256": "d723b8fcb6cf2e32e3eeb8446db4b4417a1b4de334bff646c267f617bca1dc6e"
+      "sha256": "6af387c57c8e86f5f22932f84284ccbefefb326013d98062586d608d989675fa"
     },
     {
       "path": "build_kit_manifest.py",
@@ -37,7 +37,7 @@
     },
     {
       "path": "chat/session-runtime/session_launcher.py",
-      "sha256": "1b60921a00aa535de28885b23f4b6a116a778ba1f47bf943e760920580276fae"
+      "sha256": "9fb2387358cdd51092f6e444041dd2798556782b62d226d1d28a677b7292c6af"
     },
     {
       "path": "chat/session-runtime/stderr_filter.py",
@@ -45,7 +45,7 @@
     },
     {
       "path": "kit-manifest.json",
-      "sha256": "0ad1bcf6a6c9e8bdaacbe373b5007359b9e9915c7ac83311dcc7ef82b532f33a"
+      "sha256": "eec1eec901d6f09a4839f5aa0a85a3a0d5fb686b3294d2a32a3a821127674698"
     },
     {
       "path": "memory_initialize.py",
@@ -57,11 +57,11 @@
     },
     {
       "path": "provision_project.py",
-      "sha256": "2df757e74ecf7c153beb8914b5ee4b511f3f949c9adc26d2bc08ca4016db0e93"
+      "sha256": "3277bf45e56ea580c10a8aa92b3db103f0399510a234316ccbcec622e0bfc1ed"
     },
     {
       "path": "research_templates.py",
-      "sha256": "88a25b6c5369d7192384f7a7565fd8d162bc81de41fa99a505a67f3eeba9052d"
+      "sha256": "5eccff3827c76d20331535ab7153f69a2f0ab294324c5019ea2c53d79c58cde6"
     },
     {
       "path": "runtime_templates.py",
@@ -85,11 +85,11 @@
     },
     {
       "path": "src/work_control/bridge_director.py",
-      "sha256": "97ffb60ed9c83e56fcf86e15ed08632d563b7e5c8fc78b2bf4b2ebd332b233de"
+      "sha256": "0acab332ca4a5f940904983b854fc082095a4774c9aca9ea50eb42ca96cc7f4a"
     },
     {
       "path": "src/work_control/bridge_research.py",
-      "sha256": "3630b28e563fa7785fb4a48f76a6a93a6d0abba9dc1dbe5a48fc2ce3ae30fd56"
+      "sha256": "02e4169f27efe5acf427e8014065c8dacf772255dc8b05a2801814288f74d9ce"
     },
     {
       "path": "src/work_control/broker.py",
@@ -281,15 +281,15 @@
     },
     {
       "path": "statusline/usage_status.py",
-      "sha256": "f3e05ae5115a19ed1dd17bda0729d23fdc9bd9031a46235e3f0244650552f76d"
+      "sha256": "e429664bfe78cd30f17dd75567316c37e4a0286825dd43ef40edcf6b04a81a68"
     },
     {
       "path": "statusline_dispatcher.py",
-      "sha256": "c04542933fd6f305e7352d32d30a9bdc6f150d4ff27a70e96859018207fc50c3"
+      "sha256": "2ff23ea7d5c1903de6900aa4ca55fc7c1282cccedb30e29eddd369304cdaddf7"
     },
     {
       "path": "upgrade_existing.py",
-      "sha256": "35661560db4e05d3d90ff34bd55d4dece1bd0f4f5a1dcfacc61f9154f92bc6cc"
+      "sha256": "4e0bd5daadfe36ecad370ce6343fb877e9a85727deddf9776d3af0d597fe8a47"
     }
   ]
 }

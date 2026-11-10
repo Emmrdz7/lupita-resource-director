@@ -31,7 +31,7 @@
     },
     {
       "path": "statusline/usage_status.py",
-      "sha256": "f3e05ae5115a19ed1dd17bda0729d23fdc9bd9031a46235e3f0244650552f76d"
+      "sha256": "e429664bfe78cd30f17dd75567316c37e4a0286825dd43ef40edcf6b04a81a68"
     },
     {
       "path": "statusline/footer_cache_refresh.py",
@@ -55,11 +55,11 @@
     },
     {
       "path": "src/work_control/bridge_director.py",
-      "sha256": "97ffb60ed9c83e56fcf86e15ed08632d563b7e5c8fc78b2bf4b2ebd332b233de"
+      "sha256": "0acab332ca4a5f940904983b854fc082095a4774c9aca9ea50eb42ca96cc7f4a"
     },
     {
       "path": "src/work_control/bridge_research.py",
-      "sha256": "3630b28e563fa7785fb4a48f76a6a93a6d0abba9dc1dbe5a48fc2ce3ae30fd56"
+      "sha256": "02e4169f27efe5acf427e8014065c8dacf772255dc8b05a2801814288f74d9ce"
     },
     {
       "path": "src/work_control/broker.py",

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import uuid
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -56,6 +57,26 @@ class ConfigureProjectBridgesTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         value = setup.json_bytes(data).replace(b'\n', b'\r\n')
         path.write_bytes((b'\xef\xbb\xbf' if bom else b'') + value)
+
+    def provision_extra(self, project='smurfit'):
+        scope = self.control / 'projects' / project
+        workspace = self.root / 'workspaces' / project
+        workspace.mkdir(parents=True)
+        release = scope / 'releases/v1-fixture'
+        descriptor = {'schema': 1, 'id': project, 'root': str(workspace),
+            'control_root_ref': str(self.control), 'config_dir': str(scope / 'config'),
+            'private_release_id': release.name,
+            'integration_contract': {'memory_namespace': 'cli-' + project + '-fixture'}}
+        self.write(scope / 'project-descriptor.json', descriptor)
+        self.write(release / 'project-descriptor.json', descriptor)
+        manifest = release / 'release-manifest.json'
+        self.write(manifest, {'schema': 1, 'project': project, 'release_id': release.name,
+            'files': [{'path': 'project-descriptor.json',
+                       'sha256': setup.digest((release / 'project-descriptor.json').read_bytes())}]})
+        self.write(scope / 'controller-binding.json', {'schema': 1, 'id': project,
+            'release_id': release.name, 'release_dir': str(release), 'manifest_path': str(manifest),
+            'manifest_sha256': setup.digest(manifest.read_bytes())})
+        return scope, release
 
     def test_dryrun_changes_nothing_and_uses_actual_descriptor_namespaces(self):
         before = {str(p): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
@@ -152,6 +173,91 @@ class ConfigureProjectBridgesTests(unittest.TestCase):
         self.assertNotIn('state', value)
         self.assertNotIn('rule', value)
         self.assertEqual(["tcna"], value['authorized_projects'])
+
+    def test_explicit_sealed_new_project_uses_own_context_and_shared_advisor_identity(self):
+        scope, release = self.provision_extra()
+        plan = setup.build_plan(self.control, ['smurfit'])
+        self.assertEqual(2, len(plan['changes']))
+        client = json.loads(next(r['data'] for r in plan['changes']
+                                 if Path(r['path']).name == 'smurfit.json'))
+        self.assertEqual(['smurfit'], client['allowed_projects'])
+        self.assertEqual(self.base['binding'], client['binding'])
+        self.assertEqual({'smurfit': {'project_root': str(self.root / 'workspaces/smurfit'),
+            'memory_namespace': 'cli-smurfit-fixture'}}, client['research']['project_bindings'])
+        self.assertIn(str(scope / 'controller-binding.json'), plan['inputs'])
+        self.assertIn(str(release / 'release-manifest.json'), plan['inputs'])
+        self.assertFalse((self.bridge / 'smurfit.json').exists())
+        self.assertEqual(8, len(setup.build_plan(self.control)['changes']))
+
+    def test_future_project_names_do_not_require_source_changes(self):
+        self.provision_extra('future-work-2')
+        self.assertEqual('future-work-2', setup.build_plan(self.control, ['future-work-2'])['projects'][0]['project'])
+
+    def test_new_project_rejects_unsealed_or_mismatched_release(self):
+        scope, release = self.provision_extra()
+        sealed = release / 'project-descriptor.json'
+        sealed.write_bytes(sealed.read_bytes() + b' ')
+        with self.assertRaisesRegex(ValueError, 'descriptor seal'):
+            setup.build_plan(self.control, ['smurfit'])
+        (scope / 'controller-binding.json').unlink()
+        with self.assertRaises(OSError):
+            setup.build_plan(self.control, ['smurfit'])
+
+    def test_new_project_release_changes_after_plan_are_rejected(self):
+        _, release = self.provision_extra()
+        plan = setup.build_plan(self.control, ['smurfit'])
+        manifest = release / 'release-manifest.json'
+        manifest.write_bytes(manifest.read_bytes() + b' ')
+        with self.assertRaisesRegex(ValueError, 'changed since planning'):
+            setup.apply_plan(plan, self.root / 'backup')
+        self.assertFalse((self.root / 'backup').exists())
+
+    def test_unsafe_reserved_and_duplicate_project_names_rejected(self):
+        for projects in (['../personal'], ['smurfit/x'], ['manifest'], ['config'], ['trr'],
+                         ['web-reasoning-advisors'], ['smurfit', 'smurfit'], [None]):
+            with self.subTest(projects=projects), self.assertRaises(ValueError):
+                setup.build_plan(self.control, projects)
+
+    def native_config(self):
+        native = json.loads(json.dumps(self.base))
+        native.update(transport='chrome-devtools-mcp', devtools={
+            'state_file':str(self.bridge/'runtime/devtools-service.json'),
+            'session_id':str(uuid.uuid4()), 'profile_evidence_sha256':'a'*64,
+            'anchors':{'chatgpt':{'page_id':7,'enrolled_url':'https://chatgpt.com/?synthetic=one'},
+                       'deepseek':{'page_id':8,'enrolled_url':'https://chat.deepseek.com/?synthetic=two'}},
+            'blocked_request_ids':['241e351a-1cb3-4473-82c1-7786e8b70f86']})
+        path = self.root/'native-enrollment.json';self.write(path,native)
+        return path,native
+
+    def test_native_rollout_keeps_five_contexts_separate_and_requires_explicit_enrollment(self):
+        self.provision_extra()
+        path,native = self.native_config()
+        plan=setup.build_plan(self.control,[*setup.PROJECTS,'smurfit'],transport_config=path)
+        self.assertEqual(10,len(plan['changes']))
+        for row in plan['changes']:
+            if Path(row['path']).parent != self.bridge:
+                continue
+            value=json.loads(row['data']);project=Path(row['path']).stem
+            self.assertEqual('chrome-devtools-mcp',value['transport'])
+            self.assertEqual(native['devtools'],value['devtools'])
+            self.assertEqual([project],value['allowed_projects'])
+            self.assertEqual({project},set(value['research']['project_bindings']))
+            self.assertEqual(str(self.root/'workspaces'/project),value['workspace_root'])
+        self.assertIn(str(path),plan['inputs'])
+        path.write_bytes(path.read_bytes()+b' ')
+        with self.assertRaisesRegex(ValueError,'changed since planning'):
+            setup.apply_plan(plan,self.root/'backup')
+
+    def test_native_enrollment_cannot_change_owner_or_reference_other_runtime(self):
+        path,native=self.native_config()
+        native['advisors']['chatgpt-personal']['expected_email']='other@example.com'
+        self.write(path,native)
+        with self.assertRaisesRegex(ValueError,'Personal account'):
+            setup.build_plan(self.control,transport_config=path)
+        path,native=self.native_config()
+        native['devtools']['state_file']=str(self.root/'outside.json');self.write(path,native)
+        with self.assertRaisesRegex(ValueError,'outside this broker'):
+            setup.build_plan(self.control,transport_config=path)
 
 
 if __name__ == '__main__':

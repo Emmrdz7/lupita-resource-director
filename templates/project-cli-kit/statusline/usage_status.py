@@ -86,6 +86,49 @@ def disabled_accounts() -> set[str]:
             if isinstance(row, dict) and row.get("enabled") is False}
 
 
+def bridge_transport_health_by_project(root: Path) -> dict[str, Any]:
+    """Local proof only. An enrolled native client never inherits a CUA denial."""
+    result = {}
+    verifier = None
+    for path in sorted(Path(root).glob('*.json')):
+        project = path.stem
+        try:
+            safe = (len(project) <= 48 and re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', project)
+                    and not path.is_symlink() and not getattr(path.lstat(), 'st_file_attributes', 0) & 0x400
+                    and path.is_file() and path.stat().st_size <= 1024 * 1024)
+        except OSError:
+            safe = False
+        if not safe:
+            continue
+        config = load_json(path)
+        if config.get('allowed_projects') != [project] or config.get('transport') != 'chrome-devtools-mcp':
+            continue
+        health = {'status': 'native_transport_unverified', 'fresh': False,
+                  'transport': 'chrome-devtools-mcp'}
+        try:
+            if verifier is None:
+                source = Path(root) / 'devtools_receipts.py'
+                manifest = load_json(Path(root) / 'manifest.json')
+                rows = [row for row in manifest.get('files', []) if isinstance(row, dict)
+                        and row.get('path') == source.name]
+                for item in (source, *source.parents):
+                    if item.is_symlink() or (item.exists() and getattr(item.lstat(), 'st_file_attributes', 0) & 0x400):
+                        raise ValueError('Redirected native verifier')
+                if (len(rows) != 1 or source.stat().st_size > 131072
+                        or hashlib.sha256(source.read_bytes()).hexdigest() != rows[0].get('sha256')):
+                    raise ValueError('Native verifier seal mismatch')
+                spec = importlib.util.spec_from_file_location('_footer_native_bridge_receipts', source)
+                verifier = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(verifier)
+            observed = verifier.read_native_transport_health(config, bridge_root=root)
+            if isinstance(observed, dict):
+                health = {**observed, 'transport': 'chrome-devtools-mcp'}
+        except Exception:
+            pass
+        result[project] = health
+    return result
+
+
 def bridge_snapshot(root: Path = BRIDGE_ROOT) -> dict[str, Any]:
     """Read the broker's metadata projection, never provider/UI or prompt text.
 
@@ -103,12 +146,14 @@ def bridge_snapshot(root: Path = BRIDGE_ROOT) -> dict[str, Any]:
                 result = module.snapshot(Path(root))
                 if isinstance(result, dict):
                     result['transport_health'] = load_json(Path(root) / 'runtime/transport-health.json')
+                    result['transport_health_by_project'] = bridge_transport_health_by_project(root)
                     return result
         except Exception:
             # A metadata collector must never take down the interactive prompt.
             pass
     result = load_json(Path(root) / "runtime" / "usage-status.json")
     result['transport_health'] = load_json(Path(root) / 'runtime/transport-health.json')
+    result['transport_health_by_project'] = bridge_transport_health_by_project(root)
     return result
 
 
@@ -384,7 +429,14 @@ def bridge_text(key: str, label: str, record: dict[str, Any], project_record: di
         parts = ["consultas enviadas: " + submitted_text, "respuestas: " + completed_text]
         health = record.get('_transport_health', {})
         stamp = timestamp(health.get('observed_at')) if isinstance(health, dict) else None
-        if (isinstance(health, dict) and type(health.get('schema')) is int and health['schema'] == 1
+        if isinstance(health, dict) and health.get('transport') == 'chrome-devtools-mcp':
+            if health.get('status') == 'native_transport_unavailable':
+                parts.append('transporte Chrome no disponible')
+            elif health.get('status') != 'ready':
+                parts.append('conexión Chrome pendiente de verificar')
+            elif health.get('fresh') is not True or stamp is None or not 0 <= now - stamp <= 900:
+                parts.append('conexión Chrome pendiente de revalidar')
+        elif (isinstance(health, dict) and type(health.get('schema')) is int and health['schema'] == 1
                 and health.get('status') == 'browser_access_disabled'
                 and health.get('evidence_source') == 'cua_get_state'
                 and isinstance(health.get('proof_sha256'), str)
@@ -714,7 +766,9 @@ def render_footer(payload: dict[str, Any], usage: dict[str, Any], cache: dict[st
             # Query counts belong to this CLI; quotas remain account-level.
             record = {**record, **{name: counter[name] for name in (
                 "requests_submitted", "responses_completed", "counter_status") if name in counter}}
-        record = {**record, '_transport_health': bridge.get('transport_health', {})}
+        by_project = bridge.get('transport_health_by_project', {})
+        health = by_project.get(project, bridge.get('transport_health', {})) if isinstance(by_project, dict) else bridge.get('transport_health', {})
+        record = {**record, '_transport_health': health}
         cells.append(bridge_text(key, label, record, project_record, now, color, compact=True))
     width = payload.get("terminal_width")
     width = width if type(width) is int and width > 30 else 200

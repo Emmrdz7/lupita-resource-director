@@ -7,11 +7,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 
 SOURCE = Path(__file__).resolve().parents[1]/'src/bridges/web_chat'
 MUTABLE_CONFIGS = {'config.json','personal.json','rpminc.json','station.json','tcna.json','web-reasoning-advisors.json'}
+REQUIRED_PAYLOAD = {'web_chat_worker.py', 'web_chat_bridge.py', 'research_worker.py', 'browser_transport.py',
+    'browser_app_server.py', 'browser_account_menu.py', 'browser_source.py', 'browser_receipts.py', 'browser_diagnostics.py',
+    'devtools_transport.py', 'devtools_service.py', 'devtools_worker.py', 'devtools_browser.py', 'devtools_receipts.py',
+    'devtools_launcher.py', 'Start-Bridge-Service.ps1', 'Install-Bridge-Autostart.ps1'}
 
 
 def sha(data: bytes) -> str:
@@ -32,6 +37,48 @@ def leaf(value: object) -> str:
     return value
 
 
+def mutable_config(root: Path, name: str, data: bytes) -> bool:
+    """Admit a new private client only when its current sealed project matches."""
+    if name in MUTABLE_CONFIGS:
+        return True
+    project = name[:-5] if name.endswith('.json') else ''
+    if (not re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', project)
+            or len(project) > 48 or project in {'trr', 'therealreal', 'manifest'}):
+        return False
+    try:
+        client = json.loads(data.decode('utf-8-sig'))
+        scope = plain(root.parent / 'projects' / project)
+        descriptor_path = plain(scope / 'project-descriptor.json')
+        raw = descriptor_path.read_bytes()
+        descriptor = json.loads(raw.decode('utf-8-sig'))
+        binding = json.loads(plain(scope / 'controller-binding.json').read_text(encoding='utf-8-sig'))
+        release_id = binding.get('release_id')
+        if (not isinstance(release_id, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', release_id)
+                or release_id in {'.', '..'}):
+            return False
+        release = plain(scope / 'releases' / release_id)
+        manifest_path = plain(release / 'release-manifest.json')
+        manifest_raw = manifest_path.read_bytes()
+        manifest = json.loads(manifest_raw.decode('utf-8-sig'))
+        sealed = plain(release / 'project-descriptor.json').read_bytes()
+        rows = [r for r in manifest.get('files', []) if isinstance(r, dict) and r.get('path') == 'project-descriptor.json']
+        return (isinstance(client, dict) and client.get('allowed_projects') == [project]
+                and client.get('workspace_root') == descriptor.get('root')
+                and Path(descriptor.get('root', '')).is_absolute()
+                and descriptor.get('id') == project and descriptor.get('schema') == 1
+                and descriptor.get('control_root_ref') == str(root.parent)
+                and descriptor.get('config_dir') == str(scope / 'config')
+                and descriptor.get('private_release_id') == release_id
+                and binding.get('schema') == 1 and binding.get('id') == project
+                and binding.get('release_dir') == str(release)
+                and binding.get('manifest_path') == str(manifest_path)
+                and binding.get('manifest_sha256') == sha(manifest_raw)
+                and manifest.get('project') == project and manifest.get('release_id') == release_id
+                and len(rows) == 1 and rows[0].get('sha256') == sha(sealed) and sealed == raw)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def inspect(root: Path, source: Path = SOURCE) -> dict:
     root, source = plain(root), plain(source)
     manifest = json.loads((root/'manifest.json').read_text(encoding='utf-8-sig'))
@@ -44,13 +91,11 @@ def inspect(root: Path, source: Path = SOURCE) -> dict:
         if name in old: raise ValueError('Duplicate installed manifest path')
         data=path.read_bytes();old[name]=sha(data)
         if old[name] != row.get('sha256'):
-            if name not in MUTABLE_CONFIGS: raise ValueError('Installed code/document integrity failed: '+name)
+            if not mutable_config(root,name,data): raise ValueError('Installed code/document integrity failed: '+name)
             drift.append(name)
     payload = {p.name:sha(p.read_bytes()) for p in sorted(source.iterdir())
         if p.is_file() and (p.suffix in {'.py','.ps1'} or p.name.endswith('.schema.json'))}
-    required={'web_chat_worker.py','web_chat_bridge.py','research_worker.py','browser_transport.py',
-        'browser_app_server.py','browser_account_menu.py','browser_source.py','browser_receipts.py','browser_diagnostics.py'}
-    if not required <= payload.keys(): raise ValueError('Shared Bridge source is incomplete')
+    if not REQUIRED_PAYLOAD <= payload.keys(): raise ValueError('Shared Bridge source is incomplete')
     for name in payload:
         plain(source/name); plain(root/name)
     return {'schema':1,'root':str(root),'source':str(source),'manifest_before_sha256':sha((root/'manifest.json').read_bytes()),
@@ -96,14 +141,16 @@ def deploy(root: Path, backup: Path, *, source: Path = SOURCE, accept_config_dri
                 atomic_bytes(root/name,data);written.append(name)
         previous=json.loads(before['manifest.json'].decode('utf-8-sig'))
         names=sorted(set(plan['existing_files'])|set(payload))
-        updated={**previous,'version':'1.4.0-owned-courier','updated_at':datetime.now(timezone.utc).isoformat(),
+        updated={**previous,'version':'1.5.0-native-devtools','updated_at':datetime.now(timezone.utc).isoformat(),
             'files':[{'path':name,'sha256':sha((root/name).read_bytes())} for name in names]}
         atomic_bytes(root/'manifest.json',(json.dumps(updated,indent=2,ensure_ascii=False)+'\n').encode('utf-8'))
         written.append('manifest.json')
         verified=inspect(root,source)
         if verified['preserved_config_drift'] or verified['changed_files']:
             raise ValueError('Post-deploy integrity check failed')
-        for name in MUTABLE_CONFIGS & before.keys():
+        for name in before.keys():
+            if before[name] is None or not mutable_config(root,name,before[name]):
+                continue
             if (root/name).read_bytes()!=before[name]: raise ValueError('A configuration changed during publication')
         receipt={**plan,'applied':True,'backup':str(backup),'written_files':written,
             'manifest_after_sha256':verified['manifest_before_sha256'],'verified':True}

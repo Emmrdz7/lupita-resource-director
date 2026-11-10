@@ -15,7 +15,8 @@ import re
 import time
 
 from .bridge_director import (SharedAdviceStore, _audited_bridge, _plain, _read,
-                             _result, _TAG, _SECRETS, normalize_policy, plan_advice, transport_health)
+                             _result, _TAG, _SECRETS, _source_transport_valid,
+                             normalize_policy, plan_advice, transport_health)
 
 
 class ResearchTransport:
@@ -63,7 +64,7 @@ def _context_builder(root):
     return module.build_dossier
 
 
-def _receipt(raw, project, advisor, identity, config):
+def _receipt(raw, project, advisor, identity, config, bridge_root=None):
     base = dict(request_id=identity, selected_advisor=advisor,
                 provider='deepseek' if advisor == 'deepseek' else 'chatgpt', workflow='durable_research')
     if (not isinstance(raw, dict) or raw.get('id') != identity or raw.get('project') != project or raw.get('advisor') != advisor
@@ -72,16 +73,16 @@ def _receipt(raw, project, advisor, identity, config):
     evidence, source = raw.get('evidence') or {}, raw.get('source') or {}
     if not isinstance(evidence, dict) or not isinstance(source, dict):
         return _result('unknown_effect', 'research_evidence_invalid', effect='uncertain', **base)
-    sent = evidence.get('send_verified') is True
+    transport_proven = _source_transport_valid(raw, config, bridge_root)
+    sent = evidence.get('send_verified') is True and (
+        config.get('transport') != 'chrome-devtools-mcp' or transport_proven)
     status = raw.get('status')
     if status == 'completed':
         target = config['advisors'][advisor]
         valid = (evidence.get('verified') is True and evidence.get('context_match') is True
                  and evidence.get('profile_verified') is True and evidence.get('mode_verified') is True
-                 and source.get('extension_instance_id') == config['binding']['extension_instance_id']
-                 and source.get('advisor') == advisor and source.get('provider') == 'codex-cua-extension'
-                 and source.get('browser_family') == 'chrome'
-                 and source.get('profile_name') in (None, config['binding'].get('profile_name'))
+                 and transport_proven and source.get('advisor') == advisor
+                 and (config.get('transport') != 'chrome-devtools-mcp' or sent)
                  and evidence.get('request_id') == identity
                  and evidence.get('requested_mode') == raw.get('requested_mode')
                  and source.get('workspace_name') == target.get('workspace_name'))
@@ -108,7 +109,7 @@ def _scoped(raw, project, advisor, identity):
             and raw.get('provider') == ('deepseek' if advisor == 'deepseek' else 'chatgpt'))
 
 
-def _commit_hash(raw, project, advisor, identity, config):
+def _commit_hash(raw, project, advisor, identity, config, bridge_root=None):
     """A broker preparation is not a send permit without its exact scope/evidence."""
     if not _scoped(raw, project, advisor, identity) or raw.get('status') != 'prepared':
         return None
@@ -124,8 +125,7 @@ def _commit_hash(raw, project, advisor, identity, config):
             or evidence.get('request_id') != identity or evidence.get('requested_mode') != 'chat'
             or raw.get('requested_mode') != 'chat' or evidence.get('profile_verified') is not True
             or evidence.get('mode_verified') is not True or source.get('advisor') != advisor
-            or source.get('provider') != 'codex-cua-extension' or source.get('browser_family') != 'chrome'
-            or source.get('extension_instance_id') != config['binding']['extension_instance_id']
+            or not _source_transport_valid(raw, config, bridge_root)
             or source.get('workspace_name') != target.get('workspace_name')
             or (advisor == 'chatgpt-personal' and (evidence.get('account_verified') is not True
                 or source.get('account_email') != target.get('expected_email')))):
@@ -188,7 +188,7 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
         advisor = prior['existing']['advisor']
         try:
             result = _receipt(courier.call('get', request_id=identity, include_report=True, timeout=15),
-                              project, advisor, identity, config)
+                              project, advisor, identity, config, root)
             result['activity'] = {'requests_submitted': 0, 'responses_completed': 0}
             result['cache_hit'] = True
             store.finish(prior['existing']['task_key'], result)
@@ -197,8 +197,8 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
             return _result('unknown_effect', 'existing_research_uuid_preserved', effect='uncertain', request_id=identity)
     plan = plan_advice(project=project, task_kind='research', complexity='complex', mode='plan',
                        config=config, history=store.history(time.time()), policy=p,
-                       transport_state=transport_health(root))
-    if plan.get('reason') in {'browser_access_disabled', 'browser_access_revalidation_required'}:
+                       transport_state=transport_health(root, config=config))
+    if plan.get('reason') in {'browser_access_disabled', 'browser_access_revalidation_required', 'native_transport_not_verified'}:
         return _result('blocked', plan['reason'], selected_advisor=selected_advisor)
     if selected_advisor not in {'chatgpt-personal', 'deepseek'} or selected_advisor not in {
             row['advisor'] for row in plan.get('candidates', [])}:
@@ -247,13 +247,13 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
         raw = call('send', request_id=identity, timeout=phase_cap + 15)
         if not _scoped(raw, project, selected_advisor, identity):
             raise ValueError('research_send_scope_mismatch')
-        preparation = _commit_hash(raw, project, selected_advisor, identity, config)
+        preparation = _commit_hash(raw, project, selected_advisor, identity, config, root)
         if preparation and p['timeout_seconds'] - (time.monotonic() - start) >= phase_cap + 15:
             raw = call('commit', request_id=identity,
                        preparation_sha256=preparation, timeout=phase_cap + 15)
         if raw.get('status') == 'completed':
             raw = call('get', request_id=identity, include_report=True, timeout=15)
-        result = _receipt(raw, project, selected_advisor, identity, config)
+        result = _receipt(raw, project, selected_advisor, identity, config, root)
         if result['status'] == 'ready':
             try:
                 result['archive'] = call('archive', request_id=identity, timeout=15)
@@ -281,7 +281,13 @@ def main_action(args):
     if action not in {'submit', 'send', 'commit', 'collect', 'get', 'archive'}:
         raise ValueError('unknown_research_action')
     if action in {'send', 'commit', 'collect'}:
-        health = transport_health(root)
+        client = _read(root / (project + '.json'))
+        health = transport_health(root, config=client)
+        if client.get('transport') == 'chrome-devtools-mcp' and (
+                health.get('status') != 'ready' or health.get('fresh') is not True):
+            return _result('blocked', 'native_transport_not_verified',
+                           request_id=getattr(args, 'request_id', None),
+                           workflow='durable_research', transport_observed_at=health.get('observed_at'))
         if health.get('status') == 'browser_access_disabled':
             return _result('blocked', 'browser_access_disabled' if health.get('fresh')
                            else 'browser_access_revalidation_required',
@@ -327,7 +333,7 @@ def main_action(args):
     elif action == 'collect' and result.get('status') == 'completed':
         complete = transport.call('get', request_id=identity, include_report=True, timeout=15)
         config = _read(root/(project+'.json'))
-        validated = _receipt(complete, project, advisor, identity, config)
+        validated = _receipt(complete, project, advisor, identity, config, root)
         if validated['status'] != 'ready':
             return validated
         try:

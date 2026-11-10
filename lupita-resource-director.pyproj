@@ -155,6 +155,12 @@
     <Compile Include="src\bridges\web_chat\browser_receipts.py" />
     <Compile Include="src\bridges\web_chat\browser_source.py" />
     <Compile Include="src\bridges\web_chat\browser_transport.py" />
+    <Compile Include="src\bridges\web_chat\devtools_browser.py" />
+    <Compile Include="src\bridges\web_chat\devtools_launcher.py" />
+    <Compile Include="src\bridges\web_chat\devtools_receipts.py" />
+    <Compile Include="src\bridges\web_chat\devtools_service.py" />
+    <Compile Include="src\bridges\web_chat\devtools_transport.py" />
+    <Compile Include="src\bridges\web_chat\devtools_worker.py" />
     <Compile Include="src\bridges\web_chat\legacy_hold_resolutions.py" />
     <Compile Include="src\bridges\web_chat\research_broker.py" />
     <Compile Include="src\bridges\web_chat\research_context.py" />
@@ -336,6 +342,13 @@
     <Compile Include="tests\test_retired_pool_visibility.py" />
     <Compile Include="tests\test_task_intent.py" />
     <Compile Include="tests\test_usage_receipts.py" />
+    <Compile Include="tests\test_devtools_browser.py" />
+    <Compile Include="tests\test_devtools_launcher.py" />
+    <Compile Include="tests\test_devtools_service.py" />
+    <Compile Include="tests\test_devtools_transport.py" />
+    <Compile Include="tests\test_devtools_worker.py" />
+    <Compile Include="tests\test_native_legacy_hold_compatibility.py" />
+    <Compile Include="tests\test_project_native_bridge_receipts.py" />
   </ItemGroup>
   <ItemGroup>
     <Content Include=".gitattributes" />
@@ -354,6 +367,7 @@
     <Content Include="config\master-projects.template.json" />
     <Content Include="config\master-ui.template.json" />
     <Content Include="docs\BRIDGE-POOL-20261102.md" />
+    <Content Include="docs\NATIVE-BRIDGES-20261109.md" />
     <Content Include="docs\CLI-INTEGRATION-REPAIR-20261102.md" />
     <Content Include="memory-test-702df9fd11044785b6f2e61bc7e67cd5\config\obsidian-bridge.json" />
     <Content Include="memory-test-d343306605964830817c177de4b8ab2e\config\obsidian-bridge.json" />
@@ -377,6 +391,8 @@
     <Content Include="releases\project-cli-capabilities-3.1.0\project-cli-capabilities-3.1.0.zip.sha256" />
     <Content Include="requirements-ci.lock" />
     <Content Include="src\bridges\web_chat\research-response.schema.json" />
+    <Content Include="src\bridges\web_chat\Start-Bridge-Service.ps1" />
+    <Content Include="src\bridges\web_chat\Install-Bridge-Autostart.ps1" />
     <Content Include="src\bridges\web_chat\web-chat.ps1" />
     <Content Include="src\bridges\web_chat\web-research.ps1" />
     <Content Include="src\bridges\web_chat\worker-response.schema.json" />

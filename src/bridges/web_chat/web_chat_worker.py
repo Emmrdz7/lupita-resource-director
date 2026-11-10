@@ -751,6 +751,9 @@ def diagnose(config: dict, *, runner=None) -> dict:
 
 def run(request: dict, config: dict, *, runner=None) -> dict:
     """Submit at most once per UUID; an explicit tab_id allows observation only."""
+    if config.get("transport") == "chrome-devtools-mcp" and runner is None:
+        from devtools_worker import run_chat
+        return run_chat(request, config)
     original = request if isinstance(request, dict) else {}
     try:
         request, binding = validate_input(request, config)

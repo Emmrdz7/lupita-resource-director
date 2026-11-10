@@ -1688,6 +1688,9 @@ def _checked_resume(value, request):
 
 
 def load_resume(request: dict, config: dict) -> dict | None:
+    if config.get("transport") == "chrome-devtools-mcp":
+        from devtools_worker import load_resume as load_native_resume
+        return load_native_resume(request, config)
     normalized, _ = validate_input(request, config)
     filename = _runtime(config) / (normalized["id"] + ".resume.json")
     if not filename.exists():
@@ -2586,6 +2589,9 @@ def _streamed_run(command, *, cwd, env, stdin_text, timeout, event_path, error_p
 
 
 def run(request: dict, config: dict, *, phase="send", runner=None) -> dict:
+    if config.get("transport") == "chrome-devtools-mcp" and runner is None:
+        from devtools_worker import run as run_native
+        return run_native(request, config, phase=phase)
     original = request if isinstance(request, dict) else {}
     started = time.monotonic()
     events, launched, resume, runtime, turn_id, event_path = [], False, None, None, None, None

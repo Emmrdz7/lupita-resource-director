@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from functools import wraps
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -148,8 +149,55 @@ def fast_path(mode, complexity, task_kind):
     return mode in {'meeting', 'browser'} or task_kind in {'browser', 'meeting', 'trivial'} or complexity == 'simple'
 
 
-def transport_health(root, now=None):
+def _native_verifier(root):
+    """Load the shared receipt verifier only from the installed sealed broker."""
+    root = _plain(root)
+    path = _plain(root / 'devtools_receipts.py')
+    manifest = _read(_plain(root / 'manifest.json'))
+    rows = [row for row in manifest.get('files', []) if isinstance(row, dict)
+            and row.get('path') == 'devtools_receipts.py']
+    if (len(rows) != 1 or not path.is_file() or path.stat().st_size > 131072
+            or hashlib.sha256(path.read_bytes()).hexdigest() != rows[0].get('sha256')):
+        raise BridgeDirectorError('Native receipt verifier is not sealed')
+    spec = importlib.util.spec_from_file_location('_sealed_native_bridge_receipts', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _native_receipt_valid(raw, config, root=None):
+    if config.get('transport') != 'chrome-devtools-mcp':
+        return False
+    try:
+        if root is None:
+            from .config import control_root
+            root = control_root() / 'web-chat-bridge'
+        return _native_verifier(root).validate_native_receipt(raw, config, bridge_root=root) is True
+    except (OSError, ValueError, TypeError, AttributeError, ImportError):
+        return False
+
+
+def _source_transport_valid(raw, config, root=None):
+    source = raw.get('source') or {}
+    if not isinstance(source, dict) or source.get('browser_family') != 'chrome':
+        return False
+    if config.get('transport') == 'chrome-devtools-mcp':
+        return _native_receipt_valid(raw, config, root)
+    return (source.get('provider') == 'codex-cua-extension'
+            and source.get('extension_instance_id') == config['binding'].get('extension_instance_id')
+            and source.get('profile_name') in (None, config['binding'].get('profile_name')))
+
+
+def transport_health(root, now=None, *, config=None):
     """Read browser access proof; an old denial requires explicit revalidation."""
+    if isinstance(config, dict) and config.get('transport') == 'chrome-devtools-mcp':
+        try:
+            result = _native_verifier(root).read_native_transport_health(config, bridge_root=root, now=now)
+            if isinstance(result, dict):
+                return result
+        except (OSError, ValueError, TypeError, AttributeError, ImportError):
+            pass
+        return {'status': 'native_transport_unverified', 'fresh': False}
     path = _plain(Path(root) / 'runtime/transport-health.json')
     try:
         if not path.is_file() or path.stat().st_size > 4096:
@@ -177,6 +225,11 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
         return _result('skipped', 'fast_path_local')
     if not p['enabled']:
         return _result('skipped', 'bridge_director_disabled')
+    if config.get('transport') == 'chrome-devtools-mcp' and (
+            not isinstance(transport_state, dict) or transport_state.get('status') != 'ready'
+            or transport_state.get('fresh') is not True):
+        return _result('blocked', 'native_transport_not_verified',
+                       transport_observed_at=(transport_state or {}).get('observed_at'))
     if isinstance(transport_state, dict) and transport_state.get('status') == 'browser_access_disabled':
         return _result('blocked', 'browser_access_disabled' if transport_state.get('fresh') else 'browser_access_revalidation_required',
                        transport_observed_at=transport_state.get('observed_at'))
@@ -192,7 +245,7 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
         return _result('blocked', 'invalid_advisor_registry')
     binding = config.get('binding', {})
     if (binding.get('browser_family') != 'chrome' or not binding.get('profile_name')
-            or not binding.get('extension_instance_id')):
+            or (config.get('transport') != 'chrome-devtools-mcp' and not binding.get('extension_instance_id'))):
         return _result('blocked', 'browser_identity_unbound')
     candidates = []
     for advisor in ADVISORS:
@@ -253,15 +306,20 @@ def advisory_catalog(project, mode, *, root=None, policy_path=None):
         # Ranking is only an observation here. Jev receives every eligible advisor.
         planned = plan_advice(project=project, task_kind='reasoning', complexity='complex',
                               mode=mode, config=config, policy=policy, observations=observations,
-                              transport_state=transport_health(root))
+                              transport_state=transport_health(root, config=config))
         descriptions = {
             'chatgpt-personal': 'Nonurgent substantial research, source comparison, architecture, planning and synthesis of bounded project context. Ask for evidence and links; web model/research tools are only those visibly available, never assumed.',
             'deepseek': 'Independent technical reasoning, mathematical or algorithmic analysis, debugging hypotheses and alternative approaches. Advice needs local verification; never a refusal, safety or permission bypass.',
         }
+        native = config.get('transport') == 'chrome-devtools-mcp'
         return {'enabled': planned['status'] == 'selected', 'reason': planned['reason'],
                 'advisors': {row['advisor']: descriptions[row['advisor']]
                              for row in planned.get('candidates', [])},
                 'timeout_seconds': policy['timeout_seconds'], 'max_prompt_bytes': policy['max_prompt_bytes'],
+                'supported_modes': ['chat'] if native else ['chat', 'pro', 'deep-research'],
+                'mode_availability': ('Native transport supports chat advice only; DeepThink can be selected within DeepSeek chat. '
+                    'ChatGPT Work is recorded as observed UI, never relabeled Pro or Deep Research.' if native
+                    else 'Every requested UI mode still requires fresh observed availability; configuration is not proof.'),
                 'web_quota': 'not_exposed', 'identity_checked_before_send': True,
                 'guidance': 'Use at most one advisor when substantial nonurgent analysis benefits from it. None for simple edits, live meetings, urgent operations, direct browser actions or purely local facts. Preserve the local executor for actions and verification. Do not rotate advisors to evade refusal, account limits or permissions.'}
     except Exception:
@@ -386,7 +444,7 @@ class WrapperTransport:
                 packet.unlink()
 
 
-def _validated_result(raw, request, config, elapsed):
+def _validated_result(raw, request, config, elapsed, bridge_root=None):
     base = dict(request_id=request['request_id'], selected_advisor=request['advisor'], provider=request['provider'], elapsed_seconds=round(elapsed, 3))
     if not isinstance(raw, dict) or raw.get('id') not in (None, request['request_id']):
         return _result('unknown_effect', 'uncorrelated_bridge_result', effect='uncertain', **base)
@@ -410,17 +468,19 @@ def _validated_result(raw, request, config, elapsed):
     if not isinstance(evidence, dict) or not isinstance(source, dict):
         return _result('unknown_effect', 'invalid_bridge_evidence', effect='uncertain', **base)
     target = config['advisors'][request['advisor']]
-    identity = {k: source.get(k) for k in ('provider', 'profile_name', 'extension_instance_id', 'account_email', 'workspace_name')}
-    observed_sent = evidence.get('send_verified') is True
+    identity = {k: source.get(k) for k in ('provider', 'profile_name', 'extension_instance_id',
+        'transport_session_id', 'profile_evidence_sha256', 'account_email', 'workspace_name')}
+    transport_proven = _source_transport_valid(raw, config, bridge_root)
+    native = config.get('transport') == 'chrome-devtools-mcp'
+    observed_sent = evidence.get('send_verified') is True and (not native or transport_proven)
     if status == 'completed':
         answer = raw.get('answer')
         matched = (raw.get('id') == request['request_id'] and raw.get('project') == request['project']
                    and raw.get('provider') == request['provider']
                    and evidence.get('verified') is True and evidence.get('profile_verified') is True
-                   and source.get('provider') == 'codex-cua-extension'
-                   and source.get('browser_family') == 'chrome'
+                   and transport_proven
                    and source.get('advisor') == request['advisor']
-                   and source.get('extension_instance_id') == config['binding']['extension_instance_id'])
+                   and (not native or observed_sent))
         if request['provider'] == 'chatgpt':
             matched = matched and source.get('account_email') == target['expected_email'] and source.get('workspace_name') == target['workspace_name']
         if not matched or not isinstance(answer, str) or not answer.strip() or len(answer) > 20000:
@@ -475,10 +535,10 @@ def run_advice(*, project, task_id, brief, workspace, task_kind='reasoning', com
     store = SharedAdviceStore(shared_store or root.parent/'runtime'/'bridge-director.sqlite')
     prior_reservation = store.lookup(project, task_id, brief)
     if prior_reservation:
-        return _existing_result(prior_reservation, project, config, transport or WrapperTransport(root, workspace, project))
+        return _existing_result(prior_reservation, project, config, transport or WrapperTransport(root, workspace, project), root)
     selection = plan_advice(project=project, task_kind=task_kind, complexity=complexity, mode=mode,
                             risk=risk, config=config, observations=observation.get('sources', {}),
-                            history=store.history(now), policy=p, now=now, transport_state=transport_health(root, now))
+                            history=store.history(now), policy=p, now=now, transport_state=transport_health(root, now, config=config))
     if selection['status'] != 'selected':
         return selection
     eligible = {item['advisor']: item for item in selection.get('candidates', [])}
@@ -493,14 +553,14 @@ def run_advice(*, project, task_id, brief, workspace, task_kind='reasoning', com
     if 'blocked' in reservation:
         return _result('blocked', reservation['blocked'])
     if 'existing' in reservation:
-        return _existing_result(reservation, project, config, transport or WrapperTransport(root, workspace, project))
+        return _existing_result(reservation, project, config, transport or WrapperTransport(root, workspace, project), root)
     request = {'project': project, 'request_id': reservation['request_id'], 'advisor': selection['selected_advisor'],
                'provider': selection['provider'], 'brief': brief}
     transport = transport or WrapperTransport(root, workspace, project)
     begin = clock()
     try:
         raw = transport(request, p['timeout_seconds'])
-        result = _validated_result(raw, request, config, max(0, clock()-begin))
+        result = _validated_result(raw, request, config, max(0, clock()-begin), root)
     except Exception:
         result = _result('unknown_effect', 'transport_failure_preserve_uuid_no_resend', effect='uncertain',
                          request_id=request['request_id'], selected_advisor=request['advisor'], provider=request['provider'],
@@ -515,14 +575,14 @@ def run_advice(*, project, task_id, brief, workspace, task_kind='reasoning', com
     return result
 
 
-def _existing_result(reservation, project, config, transport):
+def _existing_result(reservation, project, config, transport, bridge_root=None):
     prior = reservation['existing']
     if reservation['brief_matches'] and prior['status'] == 'ready' and callable(getattr(transport, 'get', None)):
         request = {'request_id': prior['request_id'], 'advisor': prior['advisor'],
                    'project': project,
                    'provider': 'deepseek' if prior['advisor'] == 'deepseek' else 'chatgpt'}
         try:
-            result = _validated_result(transport.get(prior['request_id']), request, config, 0)
+            result = _validated_result(transport.get(prior['request_id']), request, config, 0, bridge_root)
             if result['status'] == 'ready':
                 result.update(cache_hit=True, activity={'requests_submitted': 0, 'responses_completed': 0})
                 return result

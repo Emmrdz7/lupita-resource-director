@@ -17,7 +17,7 @@ import uuid
 
 from provision_project import (ProvisionError, canonical, json_text, kit_files,
                                plain_path, provision_lock, read_json, seal_plan,
-                               sha_bytes, sha_file)
+                               sha_bytes, sha_file, SLUG, RESERVED)
 from runtime_templates import ENTRY, LAUNCHER, STATUSLINE, generated_remote_observer
 
 
@@ -31,8 +31,9 @@ def _binding_paths(project: str, control: Path) -> tuple[Path, Path, Path]:
 
 
 def _validated_target(project: str, control_root: Path) -> tuple[dict, dict, bytes]:
-    if project not in TARGETS:
-        raise ProvisionError("Only rpminc, personal, station and tcna are supported")
+    if (not isinstance(project, str) or len(project) > 48 or not SLUG.fullmatch(project)
+            or project not in TARGETS and project in RESERVED):
+        raise ProvisionError("Invalid or retired project identity")
     control = plain_path(control_root)
     scope, descriptor_path, binding_path = _binding_paths(project, control)
     descriptor_raw = descriptor_path.read_bytes()
@@ -51,6 +52,12 @@ def _validated_target(project: str, control_root: Path) -> tuple[dict, dict, byt
             or manifest_path.parent != old_release
             or hashlib.sha256(manifest_path.read_bytes()).hexdigest() != binding.get("manifest_sha256")):
         raise ProvisionError("Current controller binding is not sealed")
+    manifest = read_json(manifest_path)
+    descriptor_entry = next((row for row in manifest.get('files', [])
+                             if row.get('path') == 'project-descriptor.json'), None)
+    if (not descriptor_entry or descriptor_entry.get('sha256') != sha_bytes(descriptor_raw)
+            or (old_release / 'project-descriptor.json').read_bytes() != descriptor_raw):
+        raise ProvisionError("Private and sealed project descriptors do not agree")
     return descriptor, binding, binding_raw
 
 
@@ -320,7 +327,7 @@ def rollback_upgrade(plan: dict, receipt: dict, *, session_stopped: bool = False
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", choices=sorted(TARGETS))
+    parser.add_argument("--project", help="Existing sealed project ID")
     parser.add_argument("--control-root", type=Path, default=Path(r"C:\AI-Control"))
     parser.add_argument("--kit-dir", type=Path)
     parser.add_argument("--save-plan", type=Path)

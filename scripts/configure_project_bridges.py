@@ -1,6 +1,6 @@
 """Prepare scoped Bridge policies, with verified backups and no provider calls.
 
-Default is read-only dry-run. Apply changes only eight configuration files;
+Default is read-only dry-run. Apply changes only two configuration files per project;
 does not change jobs, receipts, holds, conversations, browser tabs or credentials.
 The broker transport and sealed CLI source releases are deployed separately.
 """
@@ -14,13 +14,17 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import uuid
+from urllib.parse import urlsplit
 
 
 REPO = Path(__file__).resolve().parents[1]
 PROJECTS = ('rpminc', 'personal', 'station', 'tcna')
 ACTIVE_ADVISORS = ('chatgpt-personal', 'deepseek')
+PROJECT_ID = re.compile(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*')
+RESERVED_PROJECTS = {'trr', 'therealreal', 'config', 'manifest', 'web-reasoning-advisors'}
 
 
 def load_module(name, relative):
@@ -79,11 +83,84 @@ def validate_binding(config):
     return targets
 
 
-def build_plan(control_root, projects=PROJECTS, *, timeout_seconds=300, courier_model='gpt-6-luna'):
+def verify_new_project_seal(control, project, descriptor, track):
+    """Additional projects must be provisioned, not inferred from a directory."""
+    scope = plain(control / 'projects' / project)
+    binding_path = scope / 'controller-binding.json'
+    binding = load_json(binding_path)
+    track(binding_path)
+    release_id = binding.get('release_id')
+    if (descriptor.get('schema') != 1 or binding.get('schema') != 1 or binding.get('id') != project
+            or not isinstance(release_id, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+', release_id)
+            or release_id in {'.', '..'}):
+        raise ValueError('Additional project requires a valid sealed controller binding')
+    release = plain(scope / 'releases' / release_id)
+    manifest_path = release / 'release-manifest.json'
+    if (binding.get('release_dir') != str(release)
+            or binding.get('manifest_path') != str(manifest_path)
+            or descriptor.get('private_release_id') != release_id):
+        raise ValueError('Additional project controller escaped its private release')
+    manifest = load_json(manifest_path)
+    track(manifest_path)
+    if (digest(manifest_path.read_bytes()) != binding.get('manifest_sha256')
+            or manifest.get('project') != project or manifest.get('release_id') != release_id):
+        raise ValueError('Additional project release seal mismatch')
+    rows = manifest.get('files')
+    if not isinstance(rows, list):
+        raise ValueError('Additional project release has no file manifest')
+    descriptors = [row for row in rows if isinstance(row, dict) and row.get('path') == 'project-descriptor.json']
+    sealed = release / 'project-descriptor.json'
+    track(sealed)
+    raw = plain(sealed).read_bytes()
+    if (len(descriptors) != 1 or descriptors[0].get('sha256') != digest(raw)
+            or raw != (scope / 'project-descriptor.json').read_bytes()):
+        raise ValueError('Additional project public/private descriptor seal mismatch')
+
+
+def native_transport_override(value, control, existing):
+    """Copy an explicit enrollment, never infer it from an open browser/profile."""
+    if value.get('transport') != 'chrome-devtools-mcp':
+        raise ValueError('Explicit transport configuration must name chrome-devtools-mcp')
+    targets = validate_binding(value)
+    native = value.get('devtools')
+    if not isinstance(native, dict):
+        raise ValueError('Explicit native profile/session enrollment is missing')
+    try:
+        if str(uuid.UUID(native['session_id'])) != native['session_id']:
+            raise ValueError()
+        if not re.fullmatch('[a-f0-9]{64}', native.get('profile_evidence_sha256', '')):
+            raise ValueError()
+        state = plain(native['state_file'])
+        if not state.is_relative_to(control / 'web-chat-bridge/runtime'):
+            raise ValueError()
+        anchors = native['anchors']
+        if set(anchors) != {'chatgpt', 'deepseek'}:
+            raise ValueError()
+        for provider, host in (('chatgpt', 'chatgpt.com'), ('deepseek', 'chat.deepseek.com')):
+            anchor = anchors[provider]
+            url = urlsplit(anchor['enrolled_url'])
+            if (type(anchor['page_id']) is not int or anchor['page_id'] < 0
+                    or url.scheme != 'https' or url.hostname != host or url.port not in (None, 443)
+                    or url.username or url.password):
+                raise ValueError()
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ValueError('Explicit native transport enrollment is malformed or outside this broker') from exc
+    previous = validate_binding(existing)
+    if (targets['chatgpt-personal'].get('expected_email') != previous['chatgpt-personal'].get('expected_email')
+            or targets['chatgpt-personal'].get('workspace_kind') != 'personal'):
+        raise ValueError('Native configuration cannot silently replace the enrolled Personal account')
+    return {'transport': 'chrome-devtools-mcp', 'devtools': copy.deepcopy(native),
+            'binding': copy.deepcopy(value['binding']),
+            'advisors': {**copy.deepcopy(previous), **{k: copy.deepcopy(targets[k]) for k in ACTIVE_ADVISORS}}}
+
+
+def build_plan(control_root, projects=PROJECTS, *, timeout_seconds=300, courier_model='gpt-6-luna', transport_config=None):
     control = plain(control_root)
     if (not isinstance(projects, (tuple, list)) or not projects
-            or len(set(projects)) != len(projects) or set(projects) - set(PROJECTS)):
-        raise ValueError('Only the four active project CLIs may be configured')
+            or any(not isinstance(p, str) or len(p) > 48 or not PROJECT_ID.fullmatch(p)
+                   or p in RESERVED_PROJECTS for p in projects)
+            or len(set(projects)) != len(projects)):
+        raise ValueError('Explicit project IDs must be distinct valid active project names')
     if type(timeout_seconds) is not int or not 60 <= timeout_seconds <= 600:
         raise ValueError('Bridge timeout must be from 60 to 600 seconds')
     if not isinstance(courier_model, str) or not courier_model or len(courier_model) > 100 or any(
@@ -104,6 +181,11 @@ def build_plan(control_root, projects=PROJECTS, *, timeout_seconds=300, courier_
         inputs[str(path)] = digest(path.read_bytes()) if path.is_file() else None
 
     track(fallback_path)
+    override = None
+    if transport_config is not None:
+        transport_config = plain(transport_config)
+        override = native_transport_override(load_json(transport_config), control, base)
+        track(transport_config)
     for project in projects:
         scope = plain(control / 'projects' / project)
         descriptor_path = scope / 'project-descriptor.json'
@@ -119,9 +201,13 @@ def build_plan(control_root, projects=PROJECTS, *, timeout_seconds=300, courier_
             raise ValueError('Project descriptor belongs to another controller: ' + project)
         if plain(descriptor.get('config_dir', '')) != scope / 'config':
             raise ValueError('Project policy path is not its private configuration directory')
+        if project not in PROJECTS:
+            verify_new_project_seal(control, project, descriptor, track)
         config_path = bridge / (project + '.json')
         config = load_json(config_path) if config_path.is_file() else copy.deepcopy(base)
         track(config_path)
+        if override is not None:
+            config.update(copy.deepcopy(override))
         targets = validate_binding(config)
         for advisor, target in targets.items():
             target['enabled'] = advisor in ACTIVE_ADVISORS
@@ -162,7 +248,9 @@ def build_plan(control_root, projects=PROJECTS, *, timeout_seconds=300, courier_
         summaries.append({'project': project, 'workspace': str(workspace),
                           'memory_namespace': namespace, 'advisors': list(ACTIVE_ADVISORS),
                           'authority': 'jev', 'timeout_seconds': timeout_seconds,
-                          'context_authorization': 'standing_project_scoped_brief'})
+                          'context_authorization': 'standing_project_scoped_brief',
+                          'transport': config.get('transport', 'codex-cua-extension'),
+                          'transport_acceptance': 'not_run_by_configuration'})
     return {'schema': 1, 'control_root': str(control), 'projects': summaries,
             'inputs': inputs, 'changes': changes}
 
@@ -251,17 +339,21 @@ def apply_plan(plan, backup_dir, *, writer=atomic_bytes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--control-root', type=Path, default=Path(r'C:\AI-Control'))
-    parser.add_argument('--project', action='append', choices=PROJECTS)
+    parser.add_argument('--project', action='append',
+                        help='Explicit provisioned project ID; omitted keeps the four existing defaults')
     parser.add_argument('--timeout-seconds', type=int, default=300)
     parser.add_argument('--courier-model', default='gpt-6-luna',
                         help='Model verified in the owner account; independent from the web advisor')
+    parser.add_argument('--transport-config', type=Path,
+                        help='Explicit independently enrolled native transport configuration; never discovers a browser')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--backup-dir', type=Path)
     args = parser.parse_args()
     if args.apply and args.backup_dir is None:
         parser.error('--apply requires a new --backup-dir')
     plan = build_plan(args.control_root, args.project or list(PROJECTS),
-                      timeout_seconds=args.timeout_seconds, courier_model=args.courier_model)
+                      timeout_seconds=args.timeout_seconds, courier_model=args.courier_model,
+                      transport_config=args.transport_config)
     result = apply_plan(plan, args.backup_dir) if args.apply else public_plan(plan)
     print(json.dumps(result, ensure_ascii=True, indent=2))
     return 0

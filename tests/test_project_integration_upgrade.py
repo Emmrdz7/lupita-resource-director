@@ -80,7 +80,7 @@ class ProjectIntegrationUpgradeTests(unittest.TestCase):
         return scope, workspace, original
 
     def test_four_targets_activate_same_sealed_descriptor_and_restore_original_bytes(self):
-        for index, project in enumerate(("rpminc", "personal", "station", "tcna"), 1):
+        for index, project in enumerate(("rpminc", "personal", "station", "tcna", "smurfit", "future-client"), 1):
             with self.subTest(project=project):
                 scope, _, original = self.fixture(project)
                 plan = upgrade.make_upgrade_plan(project, self.control, kit_dir=self.kit, plan_id=str(index)*32)
@@ -107,6 +107,19 @@ class ProjectIntegrationUpgradeTests(unittest.TestCase):
         self.assertFalse(Path(plan["release_dir"]).exists())
         for path, data in original.items():
             self.assertEqual(path.read_bytes(), data)
+
+    def test_retired_reserved_and_traversal_projects_cannot_upgrade(self):
+        for project in ('trr', 'therealreal', 'con', '../personal', 'UPPER', 'a'*49):
+            with self.subTest(project=project), self.assertRaises(upgrade.ProvisionError):
+                upgrade.make_upgrade_plan(project, self.control, kit_dir=self.kit)
+
+    def test_future_project_requires_matching_sealed_descriptor(self):
+        scope, _, _ = self.fixture('smurfit')
+        descriptor = upgrade.read_json(scope / 'project-descriptor.json')
+        descriptor['name'] = 'unsealed mutation'
+        self.write_json(scope / 'project-descriptor.json', descriptor)
+        with self.assertRaisesRegex(upgrade.ProvisionError, 'descriptors do not agree'):
+            upgrade.make_upgrade_plan('smurfit', self.control, kit_dir=self.kit)
 
     def test_stale_descriptor_change_is_not_overwritten(self):
         scope, _, _ = self.fixture("personal")
