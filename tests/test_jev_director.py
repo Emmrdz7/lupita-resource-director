@@ -54,6 +54,21 @@ class JevDirectorTests(unittest.TestCase):
         self.assertNotIn("shadow_profile", json.dumps(request.call_args.args[0]))
         self.assertEqual(jd.summary()["reported_tokens"], 60)
 
+    def test_jev_selects_native_pro_in_same_call_and_rejects_deepseek_pro(self):
+        advisors={'chatgpt-personal':{'supported_modes':['chat','pro','deep-research']},
+                  'deepseek':{'supported_modes':['chat']}}
+        response=self.answer();response['answers'].update(
+            advisory={'choice':'chatgpt-personal','confidence':.9},advisor_mode={'choice':'pro','confidence':.9})
+        with patch('work_control.master_orchestration.advisory_options',return_value=advisors), \
+             patch.object(jev_router,'_send_request',return_value=response) as send:
+            selected,_=self.choose()
+            self.assertEqual(selected['advisory'],'chatgpt-personal')
+            self.assertEqual(selected['advisory_mode'],'pro')
+            self.assertEqual(send.call_count,1)
+            self.assertEqual(set(send.call_args.args[0]['questions']['advisor_mode']['criteria']),{'chat','pro','deep-research'})
+            response['answers']['advisory']['choice']='deepseek'
+            with self.assertRaises(ConfigError):self.choose()
+
     def test_request_transmits_callers_complexity_and_legacy_builder_remains_compatible(self):
         body, _ = jd.build_request(project='lupita', task='Inspect', mode='review',
                                    choices=[self.cheap], usage={}, model='fixture')

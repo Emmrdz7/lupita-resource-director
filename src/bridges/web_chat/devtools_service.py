@@ -21,13 +21,38 @@ import socket
 import socketserver
 import sys
 import threading
+import time
 import uuid
 
-from devtools_transport import StdioMCP, ProfileEnrollment, ProtocolReceipt, TransportError, MAX_LINE, PROVIDER
+from devtools_transport import StdioMCP, ProfileEnrollment, ProtocolReceipt, TransportError, MAX_LINE, PROVIDER, observed_page_urls
+from devtools_profile import OwnedProfileBinding, origin
 
 
 MAX_REQUEST = 512 * 1024
 MAX_RESPONSE = 4 * 1024 * 1024
+
+
+def load_profile_binding_state(state_path):
+    path=_plain(Path(state_path).parent/'devtools-profile-binding.json')
+    if not path.is_file():
+        return None
+    if path.stat().st_size>65536:
+        raise TransportError('Profile binding state exceeded its bound')
+    value=json.loads(path.read_text(encoding='utf-8'))
+    if (not isinstance(value,dict) or value.get('schema')!=1 or value.get('state') not in {'prepared','enrolled'}
+            or not isinstance(value.get('binding'),dict) or not isinstance(value.get('routes'),dict)
+            or set(value['routes'])!={'chatgpt','deepseek'}):
+        raise TransportError('Durable profile binding is incomplete')
+    binding=OwnedProfileBinding(**value['binding'])
+    binding.validate(binding.profile_name)
+    for logical,route in value['routes'].items():
+        expected='https://chatgpt.com' if logical=='chatgpt' else 'https://chat.deepseek.com'
+        if (not isinstance(route,dict) or not isinstance(route.get('url'),str)
+                or origin(route['url'])!=expected or origin(route.get('resume_url',route['url']))!=expected):
+            raise TransportError('Durable route is malformed')
+    if value.get('original_profile_evidence_sha256')!=binding.original_evidence_sha256:
+        raise TransportError('Durable binding lost its original profile evidence')
+    return value
 
 
 def _plain(path: str | Path) -> Path:
@@ -106,13 +131,17 @@ class _Server(socketserver.TCPServer):
 
 
 class DevtoolsService:
-    def __init__(self, client: StdioMCP, state_path: str | Path):
+    def __init__(self, client: StdioMCP, state_path: str | Path, *, binding_state=None, launch_config=None):
         self.client, self.state_path = client, _plain(state_path)
         self.token = secrets.token_bytes(32)
         self.seen: set[str] = set()
         self.log = self.state_path.with_suffix('.events.jsonl')
         self._closed = False
         self._last_health_at=0.0
+        self.binding_state=binding_state
+        self.launch_config=launch_config
+        self.routes={}
+        self.reconnect_error=None
         lockpath=_plain(self.state_path.with_suffix('.lock'))
         self._owner_lock=open(lockpath,'a+b') if self.state_path.parent.is_dir() else None
         if self._owner_lock is None:
@@ -179,7 +208,141 @@ class DevtoolsService:
     def _status(self):
         return {'session_id':self.client.session_id,'transport':PROVIDER,
             'running':self.client.process.poll() is None,'allowed_tools':sorted(self.client._tools),
-            'approved_page_ids':sorted(self.client._authorized_once)}
+            'approved_page_ids':sorted(self.client._authorized_once),
+            'profile_binding_id':self.client.marker_binding.binding_id if self.client.marker_binding else None,
+            'profile_marker_sha256':self.client.marker_binding.marker_sha256 if self.client.marker_binding else None,
+            'profile_evidence_sha256':self.client.enrollment.proof_sha256,
+            'routes':self.routes,'reconnect_error':self.reconnect_error,
+            'supports_resume_route':True,
+            'connection_status':'ready' if self.routes and not self.reconnect_error else
+                'browser_connection_not_ready' if self.reconnect_error else 'profile_enrollment_required',
+            'browser_permission_auto_accepted':False}
+
+    def _save_binding(self):
+        if self.binding_state is None or not self.routes:
+            return
+        for logical,route in self.routes.items():
+            page_id=route['page_id']
+            if page_id in self.client._page_grants:
+                route['resume_url']=self.client._page_grants[page_id]
+        value={**self.binding_state,'routes':{**self.binding_state['routes'],**self.routes},'last_session_id':self.client.session_id,
+            'last_observed_at':datetime.now(timezone.utc).isoformat()}
+        _write_state(self.state_path.parent/'devtools-profile-binding.json',value)
+        self.binding_state=value
+
+    def enroll_markers(self,binding,routes):
+        selected=OwnedProfileBinding(**binding)
+        selected.validate(self.client.expected_profile)
+        if not isinstance(routes,dict) or set(routes)!={'chatgpt','deepseek'}:
+            raise TransportError('Enrollment requires exactly the two dedicated advisor pages')
+        if self.binding_state and self.binding_state['binding']['binding_id']!=selected.binding_id:
+            raise TransportError('Replacing a durable profile binding requires explicit reset')
+        receipts={}
+        for logical,page_id in routes.items():
+            # A partial installation may be resumed only while the ORIGINAL
+            # independently observed enrollment is still fresh. The ordinary
+            # authorize endpoint never gains this exception.
+            if page_id not in self.client._authorized_once and self.binding_state and self.binding_state['state']=='prepared':
+                self.client.enrollment.validate(self.client.expected_profile)
+                restricted=self.client._require_marker_discovery
+                try:
+                    self.client._require_marker_discovery=False
+                    self.client.authorize_page(page_id,self.client._last_inventory)
+                finally:
+                    self.client._require_marker_discovery=restricted
+            else:
+                self.client.authorize_page(page_id,self.client._last_inventory)
+            expected='https://chatgpt.com' if logical=='chatgpt' else 'https://chat.deepseek.com'
+            if origin(self.client._page_grants[page_id])!=expected:
+                raise TransportError('Advisor page does not match its enrolled origin')
+        self.binding_state={'schema':1,'state':'prepared','binding':selected.public(),
+            'original_profile_evidence_sha256':self.client.enrollment.proof_sha256,
+            'routes':{logical:{'url':self.client._page_grants[page_id]} for logical,page_id in routes.items()}}
+        _write_state(self.state_path.parent/'devtools-profile-binding.json',self.binding_state)
+        for logical,page_id in routes.items():
+            receipt=self.client.enroll_owned_marker(page_id,selected)
+            receipts[logical]=asdict(receipt)
+            self.routes[logical]=self.client._marker_claims[page_id]
+            self._save_binding()  # Preserve the first successful origin before the next call.
+        self.routes={logical:self.client._marker_claims[page] for logical,page in routes.items()}
+        self.binding_state={'schema':1,'state':'enrolled','binding':selected.public(),
+            'original_profile_evidence_sha256':self.client.enrollment.proof_sha256,'routes':self.routes}
+        self._save_binding()
+        return {'profile_binding_id':selected.binding_id,'routes':self.routes,'receipts':receipts}
+
+    def reconnect_owned_routes(self,*,reopen=False,preferred=None):
+        if self.binding_state is None or self.client.marker_binding is None:
+            raise TransportError('No durable own-profile enrollment exists')
+        expected={logical:row.get('resume_url',row['url']) for logical,row in self.binding_state['routes'].items()}
+        try:
+            if preferred is not None and (not isinstance(preferred,dict) or set(preferred)-set(expected)):
+                raise TransportError('Unexpected preferred resume route')
+            if reopen and self.launch_config and self.binding_state['state']=='enrolled':
+                from devtools_profile import chrome_process_running,launch_dedicated_profile_urls
+                if not chrome_process_running():
+                    receipt=launch_dedicated_profile_urls(self.launch_config,self.client.marker_binding,list(expected.values()))
+                    self._log({'event':'closed_browser_reopened',**receipt})
+                    time.sleep(.8)
+            # A live, previously authorized page can navigate after Enter or a
+            # manual recovery without another snapshot. Preserve that page ID
+            # within this SAME MCP process before considering saved URLs.
+            inventory=self.client.call_tool('list_pages',{})
+            body='\n'.join(block['text'] for block in inventory.result['content'])
+            found={}
+            for logical in expected:
+                route=(preferred or {}).get(logical) or self.routes.get(logical) or self.binding_state['routes'][logical]
+                if route.get('session_id')!=self.client.session_id:
+                    continue  # Old-process IDs never identify a new-process tab.
+                page_id=route.get('page_id')
+                if type(page_id) is not int or page_id not in self.client._authorized_once:
+                    if logical in (preferred or {}):raise TransportError('Resume page was never owned by this service')
+                    continue
+                urls=observed_page_urls(body,page_id)
+                if not urls:continue
+                self.client.authorize_page(page_id,inventory)
+                claim,_=self.client.read_owned_marker(page_id)
+                if claim is None:raise TransportError('The existing dedicated page lost its own profile marker')
+                expected[logical]=claim['url'];found[logical]=claim
+            remaining={key:url for key,url in expected.items() if key not in found}
+            observed,missing=self.client.discover_owned_pages(remaining) if remaining else ({},[])
+            found.update(observed)
+            if missing and reopen:
+                if self.binding_state['state']!='enrolled':
+                    raise TransportError('Partial marker enrollment requires completion, not automatic installation')
+                if not self.launch_config:
+                    raise TransportError('Exact Chrome profile launcher is not configured')
+                from devtools_profile import launch_dedicated_profile_urls
+                pending=_plain(self.state_path.parent/'devtools-reopen.json')
+                previous=json.loads(pending.read_text()) if pending.is_file() else {}
+                urls=[expected[key] for key in missing]
+                hashes=[hashlib.sha256(url.encode()).hexdigest() for url in urls]
+                if (previous.get('binding_id')==self.client.marker_binding.binding_id
+                        and any(value in previous.get('url_sha256',[]) for value in hashes)
+                        and time.time()-previous.get('at',0)<300):
+                    raise TransportError('Dedicated profile launch pending; waiting for Chrome permission or page readiness')
+                _write_state(pending,{'binding_id':self.client.marker_binding.binding_id,'url_sha256':hashes,'at':time.time()})
+                receipt=launch_dedicated_profile_urls(self.launch_config,self.client.marker_binding,urls)
+                self._log({'event':'profile_routes_reopened',**receipt})
+                # Only read own markers while the supported Chrome launch loads.
+                # Never retry a web send or install markers during recovery.
+                deadline=time.monotonic()+12
+                while missing and time.monotonic()<deadline:
+                    time.sleep(.4)
+                    found,missing=self.client.discover_owned_pages(expected,timeout=10)
+            if missing:
+                raise TransportError('Dedicated routes missing or marker absent: '+','.join(missing))
+            self.routes=found
+            self.binding_state['state']='enrolled'
+            self.reconnect_error=None
+            self._save_binding()
+            (self.state_path.parent/'devtools-reopen.json').unlink(missing_ok=True)
+            self._health()
+            return self._status()
+        except (ValueError,RuntimeError,OSError) as exc:
+            self.reconnect_error=str(exc)[:300]
+            self.routes={}
+            self._health()
+            raise
 
     def _health(self):
         """Safe local-process/anchor proof; never claims account identity or quota."""
@@ -194,8 +357,10 @@ class DevtoolsService:
         _write_state(proofpath,proof)
         digest=hashlib.sha256(proofpath.read_bytes()).hexdigest()
         _write_state(self.state_path.parent/'devtools-transport-health.json',{
-            'schema':1,'status':'ready' if status['running'] and len(status['approved_page_ids'])>=2 else 'unavailable',
+            'schema':1,'status':'ready' if status['running'] and len(status['approved_page_ids'])>=2
+                and (self.client.marker_binding is None or len(self.routes)==2 and not self.reconnect_error) else 'unavailable',
             'session_id':self.client.session_id,'profile_name':self.client.expected_profile,
+            'profile_binding_id':status['profile_binding_id'],'profile_marker_sha256':status['profile_marker_sha256'],
             'profile_evidence_sha256':self.client.enrollment.proof_sha256,'observed_at':observed,
             'evidence_source':'chrome_devtools_mcp_service','proof_sha256':digest,'proof_path':str(proofpath)})
         import time
@@ -211,6 +376,10 @@ class DevtoolsService:
                 # Keep serving if disk is temporarily unavailable; old health
                 # expires visibly rather than being replaced with guessed data.
                 pass
+        if not self._closed and self.client.process.poll() is not None:
+            # Release the owned daemon lock after a dead MCP child so the next
+            # CLI can make one bounded restart. Do not restart browser actions.
+            threading.Thread(target=self.server.shutdown,daemon=True).start()
 
     def dispatch(self, request: dict) -> dict:
         if (not isinstance(request,dict) or not isinstance(request.get('token'),str)
@@ -254,6 +423,15 @@ class DevtoolsService:
                 if receipt is None or receipt.request['id'] != args['inventory_rpc_id']:
                     raise TransportError('Inventory receipt is not the current real observation')
                 payload = {'url':self.client.authorize_page(args['page_id'],receipt)}
+                self._save_binding()
+            elif method == 'enroll_profile_markers':
+                if set(args)!={'binding','routes'}:
+                    raise TransportError('Invalid marker enrollment envelope')
+                payload=self.enroll_markers(args['binding'],args['routes'])
+            elif method == 'reconnect_profile':
+                if set(args)-{'reopen','preferred'} or type(args.get('reopen',False)) is not bool:
+                    raise TransportError('Invalid profile reconnect envelope')
+                payload=self.reconnect_owned_routes(reopen=args.get('reopen',False),preferred=args.get('preferred'))
             else:
                 raise TransportError('Service method is not permitted')
             self._health()
@@ -344,6 +522,14 @@ class RemoteMCP:
         return self.call_tool('evaluate_script',{'pageId':page_id,'function':DEEP_THINK_FUNCTION,
             'args':[uid]},timeout=timeout)
 
+    def enroll_profile_markers(self,binding,routes):
+        return self._request('enroll_profile_markers',{'binding':binding,'routes':routes},timeout=55)
+
+    def reconnect_profile(self,*,reopen=False,preferred=None):
+        args={'reopen':reopen}
+        if preferred:args['preferred']=preferred
+        return self._request('reconnect_profile',args,timeout=55)
+
     def authorize_page(self,page_id,inventory):
         if not isinstance(inventory,ProtocolReceipt) or inventory.session_id!=self.session_id:
             raise TransportError('Page enrollment requires this service inventory')
@@ -365,10 +551,18 @@ def main():
     if config.get('transport')!=PROVIDER or config.get('enabled') is not True:
         raise TransportError('Transport is not explicitly enabled')
     enrollment=ProfileEnrollment(**config['enrollment'])
+    binding_state=load_profile_binding_state(args.state)
+    marker=binding_state['binding'] if binding_state else None
     with StdioMCP(config['argv'],cwd=config['cwd'],expected_profile=config['expected_profile'],
-                  enrollment=enrollment,expected_version=config.get('expected_version','1.12.0')) as client:
+                  enrollment=enrollment,expected_version=config.get('expected_version','1.12.0'),marker_binding=marker) as client:
         client.initialize(); client.list_tools()
-        DevtoolsService(client,args.state).serve_forever()
+        service=DevtoolsService(client,args.state,binding_state=binding_state,launch_config=config.get('profile_launch'))
+        if binding_state:
+            try:
+                service.reconnect_owned_routes(reopen=bool(config.get('profile_launch')))
+            except (OSError,ValueError,RuntimeError):
+                pass  # Surface the exact block; never resend or change profiles.
+        service.serve_forever()
     return 0
 
 

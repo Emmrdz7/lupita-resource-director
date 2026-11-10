@@ -35,8 +35,8 @@ def build() -> dict:
         files.append({"path": relative, "sha256": sha256(path)})
     return {
         "schema": 1,
-        "template_version": "3.1.0",
-        "base_release": "project-cli-capabilities-3.1.0",
+        "template_version": "3.2.0",
+        "base_release": "project-cli-capabilities-3.2.0",
         "native_execution_guard_required": True,
         "context_payloads": [],
         "files": files,

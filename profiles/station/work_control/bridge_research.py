@@ -16,7 +16,7 @@ import time
 
 from .bridge_director import (SharedAdviceStore, _audited_bridge, _plain, _read,
                              _result, _TAG, _SECRETS, _source_transport_valid,
-                             normalize_policy, plan_advice, transport_health)
+                             normalize_policy, plan_advice, transport_health, advisory_modes)
 
 
 class ResearchTransport:
@@ -28,7 +28,7 @@ class ResearchTransport:
         self.runner = runner
 
     def call(self, action, *, request_id=None, packet=None, preparation_sha256=None,
-             include_report=False, timeout=210):
+             plan_sha256=None, include_report=False, timeout=210):
         import os
         argv = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                 str(self.root / 'web-research.ps1'), '--config',
@@ -39,6 +39,8 @@ class ResearchTransport:
             argv.append(str(request_id))
         if preparation_sha256:
             argv += ['--preparation-sha256', preparation_sha256]
+        if plan_sha256:
+            argv += ['--plan-sha256', plan_sha256]
         if include_report and action == 'get':
             argv += ['--include-report']
         done = self.runner(argv, cwd=str(self.workspace), env={**os.environ, 'PYTHONUTF8': '1'},
@@ -122,8 +124,8 @@ def _commit_hash(raw, project, advisor, identity, config, bridge_root=None):
             or not re.fullmatch('[a-f0-9]{64}', digest)
             or evidence.get('prepared') is not True or evidence.get('preparation_verified') is not True
             or evidence.get('context_match') is not True or evidence.get('send_verified') is not False
-            or evidence.get('request_id') != identity or evidence.get('requested_mode') != 'chat'
-            or raw.get('requested_mode') != 'chat' or evidence.get('profile_verified') is not True
+            or evidence.get('request_id') != identity or evidence.get('requested_mode') != raw.get('requested_mode')
+            or raw.get('requested_mode') not in advisory_modes(config,advisor) or evidence.get('profile_verified') is not True
             or evidence.get('mode_verified') is not True or source.get('advisor') != advisor
             or not _source_transport_valid(raw, config, bridge_root)
             or source.get('workspace_name') != target.get('workspace_name')
@@ -161,7 +163,7 @@ def _archive_memory(project, identity, archive, workspace):
 
 @_audited_bridge
 def run_research_advice(*, project, task_id, brief, workspace, selected_advisor, policy,
-                        bridge_root, shared_store=None, transport=None, context_builder=None):
+                        bridge_root, requested_mode='chat', shared_store=None, transport=None, context_builder=None):
     p = normalize_policy(policy)
     if not p['enabled'] or project not in p['authorized_projects']:
         return _result('blocked', 'research_project_not_authorized')
@@ -174,13 +176,18 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
         return _result('blocked', 'invalid_research_brief')
     root, workspace = _plain(bridge_root), _plain(workspace)
     config = _read(root / (project + '.json'))
+    if requested_mode not in advisory_modes(config,selected_advisor):
+        return _result('blocked','requested_research_mode_unavailable',requested_mode=requested_mode)
     binding = config.get('research', {}).get('project_bindings', {}).get(project, {})
     if (config.get('allowed_projects') != [project] or config.get('research', {}).get('enabled') is not True
             or not binding.get('project_root') or _plain(binding['project_root']) != workspace):
         return _result('blocked', 'research_scope_not_bound')
     store = SharedAdviceStore(shared_store or root.parent / 'runtime/bridge-director.sqlite')
     courier = transport or ResearchTransport(root, workspace, project)
-    prior = store.lookup(project, task_id, brief)
+    # Preserve historical chat task hashes while binding new advanced-mode
+    # requests to the requested mode as well as the complete authorized brief.
+    reservation_brief = brief if requested_mode == 'chat' else '\0mode:' + requested_mode + '\0' + brief
+    prior = store.lookup(project, task_id, reservation_brief)
     if prior:
         if not prior['brief_matches']:
             return _result('blocked', 'task_packet_changed_no_resend', request_id=prior['existing']['request_id'])
@@ -205,7 +212,7 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
         return _result('blocked', 'jev_research_advisor_unavailable')
     plan['selected_advisor'] = selected_advisor
     plan['provider'] = config['advisors'][selected_advisor]['provider']
-    reservation = store.reserve(project, task_id, brief, plan, p, time.time())
+    reservation = store.reserve(project, task_id, reservation_brief, plan, p, time.time())
     if 'request_id' not in reservation:
         return _result('blocked', reservation.get('blocked', 'research_reservation_exists'))
     identity, start = reservation['request_id'], time.monotonic()
@@ -233,7 +240,7 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
             authorization={'authorized': True, 'basis': 'project_policy', 'reference': 'Jev Bridge project policy 2026-11-02'},
             confidentiality='project_internal')
         phase_cap = min(180, max(60, (p['timeout_seconds'] - 30) // 2))
-        packet = {'dossier': dossier, 'advisor': selected_advisor, 'requested_mode': 'chat',
+        packet = {'dossier': dossier, 'advisor': selected_advisor, 'requested_mode': requested_mode,
                   'timeout_seconds': phase_cap, 'deep_think': True}
         folder = _plain(workspace / '.ai-control/inbox/bridge-research')
         folder.mkdir(parents=True, exist_ok=True)
@@ -266,6 +273,7 @@ def run_research_advice(*, project, task_id, brief, workspace, selected_advisor,
                          selected_advisor=selected_advisor, error_type=type(exc).__name__)
     result['elapsed_seconds'] = round(time.monotonic() - start, 3)
     result['workflow'] = 'durable_research'
+    result['requested_mode'] = requested_mode
     try:
         store.finish(reservation['task_key'], result)
     except Exception:
@@ -278,9 +286,9 @@ def main_action(args):
     project = normalize_project(args.project)
     root, workspace = control_root() / 'web-chat-bridge', project_root(project)
     action = args.action
-    if action not in {'submit', 'send', 'commit', 'collect', 'get', 'archive'}:
+    if action not in {'submit', 'send', 'commit', 'confirm-plan', 'collect', 'get', 'archive'}:
         raise ValueError('unknown_research_action')
-    if action in {'send', 'commit', 'collect'}:
+    if action in {'send', 'commit', 'confirm-plan', 'collect'}:
         client = _read(root / (project + '.json'))
         health = transport_health(root, config=client)
         if client.get('transport') == 'chrome-devtools-mcp' and (
@@ -322,9 +330,18 @@ def main_action(args):
                     or not re.fullmatch('[a-f0-9]{64}', expected)
                     or getattr(args, 'preparation_sha256', None) != expected):
                 raise ValueError('research_preparation_mismatch')
+        if action == 'confirm-plan':
+            pending = existing.get('pending_action', {})
+            expected = pending.get('plan_sha256')
+            if (existing.get('status') != 'action_required' or existing.get('requested_mode') != 'deep-research'
+                    or pending.get('kind') != 'confirm_research_plan' or not isinstance(expected,str)
+                    or not re.fullmatch('[a-f0-9]{64}',expected) or getattr(args,'plan_sha256',None) != expected
+                    or not _source_transport_valid(existing,client,root)):
+                raise ValueError('research_plan_mismatch')
     result = transport.call(action, request_id=getattr(args, 'request_id', None),
                             packet=getattr(args, 'packet', None),
                             preparation_sha256=getattr(args, 'preparation_sha256', None),
+                            plan_sha256=getattr(args, 'plan_sha256', None),
                             include_report=getattr(args, 'include_report', False))
     if action == 'archive':
         result['memory'] = _archive_memory(project, identity, result, workspace)

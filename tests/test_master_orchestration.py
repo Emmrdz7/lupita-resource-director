@@ -78,12 +78,29 @@ class OrchestrationTests(unittest.TestCase):
         ask.assert_not_called()
         self.assertFalse((self.root/'runtime').exists())
 
+    def test_new_manual_bridge_never_falls_back_to_paid_legacy_courier(self):
+        with patch('work_control.master_advice.ask') as legacy, patch.object(mo,'collect_advice') as collect:
+            with self.assertRaises(ConfigError):
+                mo.manual_advice(self.root,'deepseek/chat','Synthetic',request_id='manual')
+            legacy.assert_not_called();collect.assert_not_called()
+        key=str(uuid.uuid5(uuid.NAMESPACE_URL,'lupita-master-advice:manual'))
+        path=self.root/'runtime/advisory'/(key+'.json');path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'status':'pending'}))
+        with patch.object(mo,'advisory_options',return_value={'chatgpt-personal':{
+                'transport':'chrome-devtools-mcp','supported_modes':['chat','pro','deep-research']}}), \
+             patch.object(mo,'collect_advice',return_value='preserved') as collect:
+            result=mo.manual_advice(self.root,'personal/pro','Synthetic',request_id='manual',context='Own project context')
+        self.assertEqual(result['id'],key)
+        self.assertEqual(collect.call_args.args[1],{'advisory':'chatgpt-personal','advisory_mode':'pro'})
+        self.assertEqual(collect.call_args.kwargs['context'],'Own project context')
+
     def test_advisor_is_same_jev_request_question_not_executor(self):
         body = {'questions': {'resource': {'fixture': True}}, 'state': {}}
         mo.add_advisory_question(body, {'deepseek': {'quota': 'not_reported'}})
         self.assertEqual(body['questions']['resource'], {'fixture': True})
         self.assertEqual(set(body['questions']['advisory']['criteria']), {'none', 'deepseek'})
         self.assertIn('one', body['questions']['advisory']['instructions'].lower())
+        self.assertEqual(set(body['questions']['advisor_mode']['criteria']),{'chat'})
 
     def test_disabled_configuration_has_no_automatic_advisory(self):
         self.assertEqual(self.original_options('lupita'), {})

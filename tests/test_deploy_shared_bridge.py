@@ -36,7 +36,7 @@ class DeploySharedBridgeTests(unittest.TestCase):
         self.assertEqual((self.root/'README.md').read_bytes(),b'preserve documentation')
         self.assertEqual((self.backup/'web_chat_worker.py').read_bytes(),b'old source\r\n')
         self.assertFalse(deployment.inspect(self.root,self.source)['changed_files'])
-        self.assertEqual('1.5.0-native-devtools', json.loads((self.root/'manifest.json').read_text())['version'])
+        self.assertEqual('1.6.0-native-continuity', json.loads((self.root/'manifest.json').read_text())['version'])
 
     def test_native_release_requires_all_verifier_transport_and_driver_modules(self):
         (self.source/'devtools_receipts.py').unlink()

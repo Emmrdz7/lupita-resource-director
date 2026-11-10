@@ -43,6 +43,8 @@ for line in sys.stdin:
         result = {'content':[{'type':'text','text':text}]}
         if msg['params']['name']=='take_snapshot' and msg['params']['arguments']['pageId']==2:
             result={'content':[{'type':'text','text':'uid=2_0 RootWebArea "DeepSeek"\n  uid=2_7 StaticText "Pensamiento Profundo"'}]}
+        if msg['params']['name']=='take_snapshot' and msg['params']['arguments']['pageId']==1 and mode=='potencia':
+            result={'content':[{'type':'text','text':'uid=1_9 menuitem "Potencia" description="Pro, 5 de 5. Usa las teclas de flecha izquierda y derecha para ajustar la potencia." focusable focused keyshortcuts="ArrowLeft ArrowRight"'}]}
         if msg['params']['name']=='evaluate_script':
             result={'content':[{'type':'text','text':'# evaluate_script response\n"true"'}]}
         if mode == 'toolerror': result['isError']=True
@@ -124,6 +126,16 @@ class DevtoolsTransportTests(unittest.TestCase):
         click=c.call_tool('click', {'pageId':1,'uid':'1_5'})
         self.assertNotEqual(fill.request['id'],click.request['id'])
         self.assertEqual(fill.request['params']['arguments']['value'],'bounded synthetic prompt')
+
+    def test_power_arrows_require_exact_fresh_focused_chatgpt_control(self):
+        c=self.ready('potencia');inv=c.call_tool('list_pages',{});c.authorize_page(1,inv)
+        with self.assertRaises(dt.TransportError):c.call_tool('press_key',{'pageId':1,'key':'ArrowRight'})
+        c.call_tool('take_snapshot',{'pageId':1})
+        receipt=c.call_tool('press_key',{'pageId':1,'key':'ArrowLeft'})
+        self.assertEqual(receipt.request['params']['arguments']['key'],'ArrowLeft')
+        with self.assertRaises(dt.TransportError):c.call_tool('press_key',{'pageId':1,'key':'ArrowRight'})
+        c.call_tool('take_snapshot',{'pageId':1})
+        c.call_tool('press_key',{'pageId':1,'key':'ArrowRight'})
 
     def test_unexpected_server_identity_closes_owned_child(self):
         c=self.client('version')

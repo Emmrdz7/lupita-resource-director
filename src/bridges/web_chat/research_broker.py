@@ -73,6 +73,8 @@ class ResearchBroker:
                 db.execute("ALTER TABLE research_phases ADD COLUMN preparation_sha256 TEXT")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS research_commit_once
                 ON research_phases(request_id) WHERE phase='commit'""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS research_precommit_recovery_once
+                ON research_phases(request_id) WHERE phase='recover_commit'""")
 
     def _binding(self, project):
         if project not in self.config["allowed_projects"]:
@@ -229,6 +231,48 @@ class ResearchBroker:
             raise BridgeError("Se requiere el hash exacto de la preparación verificada.")
         return self._execute(identity, "commit", preparation_sha256=preparation_sha256)
 
+    def recover_commit(self,identity,preparation_sha256,blocked_receipt_sha256):
+        """Explicitly resume one proven read-only failed native preflight; never reset history."""
+        if not isinstance(preparation_sha256,str) or not re.fullmatch(r'[a-f0-9]{64}',preparation_sha256):
+            raise BridgeError('Recovery requires the original exact preparation hash')
+        if not isinstance(blocked_receipt_sha256,str) or not re.fullmatch(r'[a-f0-9]{64}',blocked_receipt_sha256):
+            raise BridgeError('Recovery requires the exact reviewed blocked receipt hash')
+        return self._execute(identity,'recover_commit',preparation_sha256=preparation_sha256,blocked_receipt_sha256=blocked_receipt_sha256)
+
+    def _native_precommit_preparation(self,request,previous,preparation_sha256):
+        from devtools_worker import _state_path, _runtime, contract
+        from devtools_receipts import validate_native_receipt
+        fields={key:request[key] for key in ('id','project','provider','advisor','requested_mode')}
+        blocked={**previous,**fields}
+        if (self.config.get('transport')!='chrome-devtools-mcp' or previous.get('status')!='blocked'
+                or previous.get('phase')!='commit' or previous.get('resume',{}).get('submission_attempt_verified') is not False
+                or not validate_native_receipt(blocked,self.config,bridge_root=self.bridge.root.parent,_allow_readonly_block=True)):
+            raise BridgeError('Recovery needs the preserved native read-only failed commit receipt')
+        root=_runtime(self.config);state_path=regular_path(_state_path(request,self.config))
+        if (regular_path(root/(request['id']+'.commit-intent.json')).exists()
+                or regular_path(root/(request['id']+'.plan-intent.json')).exists()):
+            raise BridgeError('Submission may have started; recovery cannot send')
+        state=json.loads(state_path.read_text(encoding='utf-8'))
+        owner=json.loads(regular_path(root/(request['provider']+'.owner.json')).read_text(encoding='utf-8'))
+        if (state.get('contract_hash')!=contract(request) or owner.get('id')!=request['id']
+                or owner.get('contract_hash')!=state['contract_hash']
+                or state.get('resume',{}).get('submission_attempt_verified') is not False
+                or state.get('resume',{}).get('preparation_sha256')!=preparation_sha256):
+            raise BridgeError('The original native owner, preparation or submission state changed')
+        reference=state.get('preparation_proof',{})
+        proof=regular_path(Path(reference.get('receipt_path','')))
+        if proof.parent!=root or not proof.name.startswith(request['id']+'.') or proof.stat().st_size>32*1024*1024:
+            raise BridgeError('Preparation proof is outside this request runtime')
+        data=proof.read_bytes();sha=hashlib.sha256(data).hexdigest()
+        bundle=json.loads(data);prepared=dict(bundle.get('result',{}))
+        prepared['evidence']={**prepared.get('evidence',{}),'native_receipt_sha256':sha}
+        prepared['diagnostics']={'native_transport':reference}
+        if (reference.get('receipt_sha256')!=sha or any(prepared.get(key)!=value for key,value in fields.items())
+                or not validate_native_receipt(prepared,self.config,bridge_root=self.bridge.root.parent)):
+            raise BridgeError('The original prepared receipt is not intact and verified')
+        self._validate_preparation(request,prepared)
+        return prepared
+
     def confirm_plan(self, identity, plan_sha256):
         """Explicitly authorize one exact observed plan, never resend the dossier.
 
@@ -254,10 +298,23 @@ class ResearchBroker:
                 "courier_token_totals": None, "web_usage": None, "cost_usd": None, "savings": None,
                 "note": "Tokens are individual reported observations, not a quota delta or additive billing total. Retained receipt recovery does not incur a new courier/provider invocation. Web quota, monetary cost and savings are not measured."}
 
-    @staticmethod
-    def _phase_observation(request, result):
+    def _phase_observation(self, request, result):
         diagnostics = result.get("diagnostics", {})
         diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+        if self.config.get('transport') == 'chrome-devtools-mcp':
+            native = diagnostics.get('native_transport', {})
+            native = native if isinstance(native,dict) else {}
+            evidence = result.get('evidence',{})
+            evidence = evidence if isinstance(evidence,dict) else {}
+            reference = native.get('receipt_sha256')
+            if not isinstance(reference,str) or not re.fullmatch(r'[a-f0-9]{64}',reference): reference=None
+            return {'advisor':request['advisor'],'provider':request['provider'],
+                'requested_mode':request['requested_mode'],'courier_resource':'chrome-devtools-mcp',
+                'courier_launched':False,'courier_invocation_id':None,'evidence_sha256':reference,
+                'usage_observation':None,'usage_basis':'native_browser_transport_no_model_courier',
+                'usage_summing_permitted':False,'new_web_message':None,'retained_receipt':False,
+                'observed_submit_actions':evidence.get('phase_send_count') if type(evidence.get('phase_send_count')) is int else None,
+                'web_quota':'not_reported'}
         reconciliation = diagnostics.get("reconciliation", {})
         retained = isinstance(reconciliation, dict) and reconciliation.get("no_provider_called") is True
         invocation = diagnostics.get("courier_invocation", {})
@@ -280,7 +337,7 @@ class ResearchBroker:
                 "usage_summing_permitted": False, "new_web_message": None,
                 "retained_receipt": retained}
 
-    def _execute(self, identity, phase, *, plan_sha256=None, preparation_sha256=None):
+    def _execute(self, identity, phase, *, plan_sha256=None, preparation_sha256=None,blocked_receipt_sha256=None):
         if not self.enabled:
             raise BridgeError("Research está deshabilitado; get y archive conservan acceso local.")
         token = str(uuid.uuid4())
@@ -288,6 +345,9 @@ class ResearchBroker:
         with self.bridge.db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self._row(db, identity, verify=True)
+            recovery=phase=='recover_commit'
+            if recovery and db.execute("SELECT 1 FROM research_phases WHERE request_id=? AND phase='recover_commit'",(identity,)).fetchone():
+                return self.get(identity)  # At most one explicit preflight recovery; no automatic retry.
             if row["status"] in {"completed", "context_mismatch", "partial_submission"} or (phase == "send" and row["status"] != "queued"):
                 return self.get(identity)
             if phase == "observe" and row["status"] == "prepared":
@@ -319,12 +379,19 @@ class ResearchBroker:
                         raise BridgeError("workspace_busy: existe una consulta pendiente de otro usuario o espacio; no se cambia la identidad.")
             previous = json.loads(row["result"] or "{}")
             commit_attempted = db.execute("SELECT 1 FROM research_phases WHERE request_id=? AND phase='commit'", (identity,)).fetchone() is not None
-            if phase in {"observe", "confirm_plan", "commit"}:
-                if row["status"] not in ACTIVE:
+            if recovery:
+                prior=list(db.execute("SELECT outcome,accepted FROM research_phases WHERE request_id=? AND phase='commit'",(identity,)))
+                if row['status']!='blocked' or len(prior)!=1 or prior[0]['outcome']!='blocked' or prior[0]['accepted']!=1:
+                    raise BridgeError('Only one recorded read-only blocked native preflight can be explicitly recovered')
+                if previous.get('diagnostics',{}).get('native_transport',{}).get('receipt_sha256')!=blocked_receipt_sha256:
+                    raise BridgeError('The failed preflight receipt differs from the explicit recovery authorization')
+                previous=self._native_precommit_preparation(request,previous,preparation_sha256)
+            if phase in {"observe", "confirm_plan", "commit", "recover_commit"}:
+                if row["status"] not in ACTIVE and not recovery:
                     raise BridgeError("Sólo se recuperan investigaciones pendientes; collect nunca envía.")
                 request["resume"] = self._resume(request, previous)
-            if phase == "commit":
-                if row["status"] != "prepared":
+            if phase in {"commit","recover_commit"}:
+                if row["status"] != "prepared" and not recovery:
                     raise BridgeError("Sólo se envía una preparación íntegra ya verificada; no se repite un intento incierto.")
                 self._validate_preparation(request, previous)
                 if previous["pending_action"]["preparation_sha256"] != preparation_sha256 or request["resume"].get("preparation_sha256") != preparation_sha256:
@@ -347,9 +414,9 @@ class ResearchBroker:
             worker = self.worker
             if worker is None:
                 from research_worker import run as worker
-            result = worker(request, self._worker_config(), phase=phase)
+            result = worker(request, self._worker_config(), phase='commit' if recovery else phase)
             result = self._validate_result(request, result)
-            if result["status"] == "prepared" and (phase == "commit" or commit_attempted):
+            if result["status"] == "prepared" and (phase in {"commit","recover_commit"} or commit_attempted):
                 raise BridgeError("Un intento de envío no vuelve a convertirse en una preparación pendiente de enviar.")
         except Exception as exc:
             result = {"status": "unknown_effect", "reason": type(exc).__name__ + ": resultado no verificado; no se reenviará.", "answer": ""}
@@ -450,7 +517,7 @@ class ResearchBroker:
                         or not isinstance(partial.get("events_sha256"), str)
                         or not re.fullmatch(r"[a-f0-9]{64}", partial["events_sha256"])):
                     raise BridgeError("El envío parcial sólo se cierra con el UUID aislado, respuesta terminal y traza histórica exacta; no acredita una respuesta al dossier.")
-        if self.config.get("transport") == "chrome-devtools-mcp" and result["status"] in {"prepared", "completed"}:
+        if self.config.get("transport") == "chrome-devtools-mcp" and result["status"] in {"prepared", "action_required", "completed"}:
             from devtools_receipts import validate_native_receipt
             native = {**result, **{key: request[key] for key in ("id", "project", "provider", "advisor", "requested_mode")}}
             if not validate_native_receipt(native, self.config, bridge_root=self.bridge.root.parent):
@@ -571,9 +638,11 @@ def main():
     plan = sub.add_parser("confirm-plan")
     plan.add_argument("request_id")
     plan.add_argument("--plan-sha256", required=True)
-    commit = sub.add_parser("commit")
-    commit.add_argument("request_id")
-    commit.add_argument("--preparation-sha256", required=True)
+    for action in ('commit','recover-commit'):
+        commit = sub.add_parser(action)
+        commit.add_argument("request_id")
+        commit.add_argument("--preparation-sha256", required=True)
+        if action=='recover-commit':commit.add_argument('--blocked-receipt-sha256',required=True)
     args = parser.parse_args()
     try:
         broker = ResearchBroker(args.root, args.config)
@@ -588,6 +657,8 @@ def main():
             result = broker.confirm_plan(args.request_id, args.plan_sha256)
         elif args.command == "commit":
             result = broker.commit(args.request_id, args.preparation_sha256)
+        elif args.command == "recover-commit":
+            result = broker.recover_commit(args.request_id,args.preparation_sha256,args.blocked_receipt_sha256)
         else:
             result = getattr(broker, args.command)(args.request_id)
         print(json.dumps(result, ensure_ascii=False))

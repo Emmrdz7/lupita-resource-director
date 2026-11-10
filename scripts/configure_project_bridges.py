@@ -143,6 +143,14 @@ def native_transport_override(value, control, existing):
                     or url.scheme != 'https' or url.hostname != host or url.port not in (None, 443)
                     or url.username or url.password):
                 raise ValueError()
+        enabled_modes = native.get('enabled_modes', {'chatgpt':['chat'], 'deepseek':['chat']})
+        if not isinstance(enabled_modes,dict) or set(enabled_modes) != {'chatgpt','deepseek'}:
+            raise ValueError()
+        for provider, supported in (('chatgpt', {'chat','pro','deep-research'}), ('deepseek', {'chat'})):
+            modes = enabled_modes[provider]
+            if (not isinstance(modes,list) or not modes or not all(isinstance(mode,str) for mode in modes)
+                    or len(set(modes)) != len(modes) or not set(modes) <= supported):
+                raise ValueError()
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise ValueError('Explicit native transport enrollment is malformed or outside this broker') from exc
     previous = validate_binding(existing)

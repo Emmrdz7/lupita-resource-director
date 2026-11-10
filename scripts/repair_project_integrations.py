@@ -20,6 +20,7 @@ sys.path.insert(0, str(KIT))
 import upgrade_existing as upgrade
 from runtime_templates import WRAPPER
 from provision_project import json_text, ps_quote, sha_file
+from command_templates import generated_command_skill
 
 
 def backup(paths: list[Path], destination: Path) -> dict:
@@ -125,6 +126,7 @@ exit $LASTEXITCODE
         'Stop': [event('stop')],
     }
     put(hooks_path, json_text(hooks))
+    put(project_root / '.agents/skills/command/SKILL.md', generated_command_skill(project, scope / work_name))
     put(project_root / '.agents/rules/resource-director.md',
         '# Resource director and memory\n\n'
         f'This project is {project}; use its private controller {scope / work_name}. '
@@ -152,11 +154,15 @@ exit $LASTEXITCODE
         'Archive the complete verified delivery in the owning project, review it locally and store only a concise '
         'evidence-linked memory checkpoint through Obsidian MCP. Report actual web mode and sources observed; '
         'do not claim Pro, deep research, web quota or successful implementation without evidence.\n'
-        'For the native Chrome DevTools transport only bounded text advice mode `chat` is currently supported. '
-        'If the page is Work, report Work; a paid Pro subscription does not prove Pro mode was selected. '
-        'Do not enqueue Pro or Deep Research requests as though certified, or silently downgrade an explicit mode request. '
-        'If the browser/service session changes, report that fresh personal-profile enrollment is required; '
-        'do not adopt another tab by origin or reuse stale page IDs.\n'
+        'Choose only the advisor/mode pairs offered by this project\'s current Bridge catalog. '
+        'An enabled adapter is eligibility, not proof of a selected mode: ChatGPT Pro requires its actual power '
+        'selector evidence, and deep-research requires its actual research tool evidence before send. '
+        'If the page is Work, report Work; never infer Pro mode from a subscription or silently downgrade an explicit mode request. '
+        'DeepSeek remains chat advice with separately verified DeepThink when configured. '
+        'After a browser/service restart, reconnect only through the enrolled own-profile marker, original profile evidence '
+        'and the dedicated saved route; verify the account and actual new session. If that proof fails, stop and report '
+        'the specific missing identity evidence. Never adopt another tab by origin, trust stale page IDs, resend an '
+        'uncertain request, or overwrite historical receipts.\n'
     ).encode('utf-8')
     return changes
 

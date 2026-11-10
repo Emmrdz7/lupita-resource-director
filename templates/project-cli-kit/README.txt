@@ -1,4 +1,4 @@
-Reusable project CLI factory and updater, version 3.1.0
+Reusable project CLI factory and updater, version 3.2.0
 
 This kit creates a new, private CLI from a sealed controller with the shared
 owner resource pools, a project-local Jev AI director and bounded
@@ -10,6 +10,14 @@ the shared resource pool, optional authenticated Bridge, Jev as resource
 director, deterministic selection as SHADOW evidence, per-layer metadata logs,
 and project-scoped Obsidian continuity. `/logs` reads the private CLI timeline.
 No prompt, answer, path, account email, credential or vault content is logged.
+
+Version 3.2 adds the executable /command selector and exact project-local
+worker/Bridge-mode overrides. Jev still enforces identity, availability and
+quota gates. The native Bridge adapter can offer ChatGPT chat, Pro and durable
+research after actual mode verification; DeepSeek remains bounded chat advice.
+Native profile continuity requires the original verified enrollment plus the
+application's own marker and real new-session evidence. New projects start
+unbound; this package contains neither existing profile bindings nor history.
 
 Existing RPMINC, Personal or Station dry-run upgrade (no writes):
   python upgrade_existing.py --project personal --control-root C:\AI-Control --save-plan personal-v3-plan.json

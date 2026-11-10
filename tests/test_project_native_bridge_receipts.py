@@ -54,11 +54,11 @@ class NativeBridgeReceiptTests(unittest.TestCase):
             'uid=1_2 StaticText "Synthetic complete answer."\n'
             f'uid=1_3 StaticText "END_WEB_CHAT_RESPONSE:{self.identifier}"\nuid=1_4 button "Copy"')
 
-    def write_receipt(self):
-        path = Path(self.config['runtime_dir']) / 'devtools-worker' / (self.identifier + '.fixture.receipts.json')
+    def write_receipt(self, phase='observe', suffix='fixture'):
+        path = Path(self.config['runtime_dir']) / 'devtools-worker' / (self.identifier + '.' + suffix + '.receipts.json')
         path.parent.mkdir(parents=True, exist_ok=True)
         bundle = {'schema': 1, 'transport': 'chrome-devtools-mcp', 'request_id': self.identifier,
-            'contract_hash': 'b' * 64, 'phase': 'observe', 'session_id': self.config['devtools']['session_id'],
+            'contract_hash': self.raw['resume']['contract_hash'], 'phase': phase, 'session_id': self.config['devtools']['session_id'],
             'profile_evidence_sha256': 'a' * 64, 'source': self.raw['source'],
             'result': receipts.result_payload(self.raw), 'records': [{
                 'session_id': self.config['devtools']['session_id'], 'profile_evidence_sha256': 'a' * 64,
@@ -67,12 +67,16 @@ class NativeBridgeReceiptTests(unittest.TestCase):
                     'params': {'name': 'take_snapshot', 'arguments': {'pageId': 7}}}),
                 'response_json': json.dumps({'jsonrpc': '2.0', 'id': 1,
                     'result': {'content': [{'type': 'text', 'text': self.snapshot}]}})}]}
+        for index,snapshot in enumerate(getattr(self,'extra_snapshots',[]),2):
+            record=deepcopy(bundle['records'][0]);request=json.loads(record['request_json']);request['id']=index
+            response=json.loads(record['response_json']);response['id']=index;response['result']['content'][0]['text']=snapshot
+            record.update(request_json=json.dumps(request),response_json=json.dumps(response));bundle['records'].append(record)
         path.write_text(json.dumps(bundle), encoding='utf-8')
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
         self.raw['evidence']['native_receipt_sha256'] = sha
         self.raw['diagnostics'] = {'native_transport': {'transport': 'chrome-devtools-mcp',
             'session_id': self.config['devtools']['session_id'], 'request_id': self.identifier,
-            'phase': 'observe', 'receipt_path': str(path), 'receipt_sha256': sha}}
+            'phase': phase, 'receipt_path': str(path), 'receipt_sha256': sha}}
         return path, bundle
 
     def valid(self):
@@ -94,6 +98,79 @@ class NativeBridgeReceiptTests(unittest.TestCase):
         path.write_bytes(path.read_bytes() + b' ')
         self.assertFalse(self.valid())
         self.assertEqual('unknown_effect', self.research._receipt(self.raw, 'tcna', 'chatgpt-personal', self.identifier, self.config, self.root)['status'])
+
+    def test_fragmented_native_markers_require_adjacent_assistant_nodes(self):
+        self.snapshot=('uid=1_0 RootWebArea "ChatGPT" url="https://chatgpt.com/c/synthetic"\n'
+            'uid=59_8 heading "ChatGPT dijo:" level="4"\n'
+            'uid=59_9 "BEGIN_WEB_CHAT_RESPONSE"\nuid=59_10 ":'+self.identifier+'"\n'
+            'uid=59_12 "Synthetic complete answer."\n'
+            'uid=59_15 "END_WEB_CHAT_RESPONSE"\nuid=59_16 ":'+self.identifier+'"\n'
+            'uid=59_17 button "Copiar"\nuid=59_19 textbox "Pregunta a ChatGPT"')
+        self.write_receipt();self.assertTrue(self.valid())
+        self.snapshot=self.snapshot.replace('ChatGPT dijo:','Tú dijiste:')
+        self.write_receipt();self.assertFalse(self.valid())
+
+    def test_readonly_precommit_proof_never_certifies_modes_or_any_send(self):
+        self.config['devtools']['enabled_modes']={'chatgpt':['chat','deep-research']}
+        self.raw.update(status='blocked',phase='commit',answer='',requested_mode='deep-research')
+        self.raw['evidence'].update(requested_mode='deep-research',phase_fill_count=0,phase_send_count=0,phase_plan_start_count=0)
+        self.snapshot=('uid=1_0 RootWebArea "ChatGPT" url="https://chatgpt.com/c/synthetic"\n'
+            'uid=1_2 textbox "Pregunta a ChatGPT" value="WEB_CHAT_REQUEST:'+self.identifier+'"')
+        self.write_receipt(phase='commit')
+        self.assertFalse(self.valid())
+        self.assertTrue(receipts.validate_native_receipt(self.raw,self.config,bridge_root=self.root,_allow_readonly_block=True))
+        self.raw['evidence']['phase_send_count']=1;self.write_receipt(phase='commit')
+        self.assertFalse(receipts.validate_native_receipt(self.raw,self.config,bridge_root=self.root,_allow_readonly_block=True))
+
+    def test_pro_requires_real_power_selection_not_only_requested_mode(self):
+        self.config['devtools']['enabled_modes'] = {'chatgpt':['chat','pro']}
+        self.raw['requested_mode'] = 'pro'
+        self.raw['evidence']['requested_mode'] = 'pro'
+        self.write_receipt()
+        self.assertFalse(self.valid())
+        self.snapshot += '\nuid=1_8 menuitem "Potencia" description="Pro, 5 de 5. Usa las teclas de flecha izquierda y derecha para ajustar la potencia." focusable focused keyshortcuts="ArrowLeft ArrowRight"'
+        self.raw['evidence'].update(selected_mode='pro', mode_selection={'mode':'pro', 'kind':'native_power_menu',
+            'label':'Pro', 'value':5, 'observation_sha256':hashlib.sha256(self.snapshot.encode()).hexdigest()})
+        self.write_receipt()
+        self.assertTrue(self.valid())
+        self.snapshot = self.snapshot.replace('Pro, 5 de 5.', 'Alta, 3 de 5.')
+        self.raw['evidence']['mode_selection']['observation_sha256'] = hashlib.sha256(self.snapshot.encode()).hexdigest()
+        self.write_receipt()
+        self.assertFalse(self.valid())
+
+    def test_research_collection_references_only_its_own_immutable_mode_preparation(self):
+        self.config['devtools']['enabled_modes'] = {'chatgpt':['chat','deep-research']}
+        final_snapshot = self.snapshot
+        self.raw['requested_mode'] = 'deep-research'
+        self.raw['evidence']['requested_mode'] = 'deep-research'
+        self.raw.update(status='prepared', answer='')
+        self.snapshot = ('uid=1_0 RootWebArea "ChatGPT" url="https://chatgpt.com/c/synthetic"\n'
+            ' uid=1_1 textbox "Pregunta a ChatGPT" value="WEB_CHAT_REQUEST:' + self.identifier + '\nInvestigación avanzada "\n'
+            '  uid=1_2 image "Investigación avanzada" url="https://chatgpt.com/images/ecosystem/apps/deep_research_app/icon.png"')
+        selection = {'mode':'deep-research', 'kind':'native_research_chip', 'label':'Investigación avanzada',
+                     'observation_sha256':hashlib.sha256(self.snapshot.encode()).hexdigest()}
+        self.raw['evidence'].update(selected_mode='deep-research', mode_selection=selection)
+        self.write_receipt(phase='send', suffix='preparation')
+        self.assertTrue(self.valid())
+        reference = deepcopy(self.raw['diagnostics']['native_transport'])
+        self.raw.update(status='completed', answer='Synthetic complete answer.')
+        self.raw['evidence']['mode_preparation_proof'] = reference
+        self.snapshot = (final_snapshot.split('\n',1)[0]+'\nuid=2_0 button "Cerrar visualizador"\n'
+            'uid=2_1 Iframe "Investigación avanzada"\n  uid=2_2 button "Exportar"\n  uid=2_3 button "Fuentes y actividad"\n'
+            '\n'.join('  '+line for line in final_snapshot.split('\n')[1:]))
+        terminal=(final_snapshot.split('\n',1)[0]+'\nuid=3_1 Iframe "Investigación avanzada"\n'
+            '  uid=3_2 "Investigación completada en 2m · "\n  uid=3_3 button "Ampliar"\n'
+            '  uid=3_4 button "BEGIN_WEB_CHAT_RESPONSE:'+self.identifier+' Preview"')
+        self.extra_snapshots=[terminal]
+        self.raw['evidence'].update(research_delivery={'terminal_snapshot_sha256':hashlib.sha256(terminal.encode()).hexdigest(),
+            'expanded_snapshot_sha256':hashlib.sha256(self.snapshot.encode()).hexdigest(),
+            'report_sha256':hashlib.sha256(self.raw['answer'].encode()).hexdigest()},
+            factual_verification=False,quality_flags=['factual_accuracy_not_verified'])
+        self.write_receipt()
+        self.assertTrue(self.valid())
+        self.raw['evidence']['mode_preparation_proof']['receipt_sha256'] = 'd'*64
+        self.write_receipt()
+        self.assertFalse(self.valid())
 
     def test_cross_session_profile_account_result_and_path_rejected(self):
         self.write_receipt()

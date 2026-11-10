@@ -273,6 +273,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="command", required=True)
+    menu = sub.add_parser("command", help="Interactive local resource selector; no provider calls")
+    menu.add_argument("--project", required=True)
+    menu.add_argument("action", nargs="?", default="menu")
+    menu.add_argument("--list", dest="list_options", action="store_true")
 
     sub.add_parser("doctor")
     from .vendor_cli import add_parsers as add_vendor_parsers
@@ -281,11 +285,12 @@ def _build_parser() -> argparse.ArgumentParser:
         command = sub.add_parser(name)
         command.add_argument("--project", required=True)
     research = sub.add_parser('bridge-research', help='Scoped durable web research; collect never resends')
-    research.add_argument('action', choices=('submit', 'send', 'commit', 'collect', 'get', 'archive'))
+    research.add_argument('action', choices=('submit', 'send', 'commit', 'confirm-plan', 'collect', 'get', 'archive'))
     research.add_argument('--project', required=True)
     research.add_argument('--request-id')
     research.add_argument('--packet', type=Path)
     research.add_argument('--preparation-sha256')
+    research.add_argument('--plan-sha256')
     research.add_argument('--include-report', action='store_true')
     logs = sub.add_parser("logs")
     logs.add_argument("--layer", choices=("cli", "pool", "bridge", "jev", "programmatic",
@@ -906,6 +911,10 @@ def main(arguments: list[str] | None = None) -> int:
         from .service_telemetry import active_correlation, record as audit, recent as recent_events, safe_token
         audit("cli", "command_started", correlation_id=active_correlation(),
               operation=safe_token(args.command))
+        if args.command == 'command':
+            from .resource_menu import command
+            _print_json(command(args.project, 'list' if args.list_options else args.action))
+            return 0
         if args.command == 'bridge-research':
             from .bridge_research import main_action
             payload = main_action(args)

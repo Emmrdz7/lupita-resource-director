@@ -349,6 +349,30 @@
     <Compile Include="tests\test_devtools_worker.py" />
     <Compile Include="tests\test_native_legacy_hold_compatibility.py" />
     <Compile Include="tests\test_project_native_bridge_receipts.py" />
+    <Compile Include="src\work_control\resource_menu.py" />
+    <Compile Include="src\work_control\resource_override.py" />
+    <Compile Include="profiles\personal\work_control\resource_menu.py" />
+    <Compile Include="profiles\personal\work_control\resource_override.py" />
+    <Compile Include="profiles\station\work_control\resource_menu.py" />
+    <Compile Include="profiles\station\work_control\resource_override.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\resource_menu.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\resource_override.py" />
+    <Compile Include="templates\project-cli-kit\command_templates.py" />
+    <Compile Include="tests\test_resource_override.py" />
+    <Compile Include="tests\test_project_browser.py" />
+    <Compile Include="tests\test_native_binding_receipts.py" />
+    <Compile Include="src\bridges\web_chat\project_browser.py" />
+    <Compile Include="src\bridges\web_chat\devtools_profile.py" />
+    <Compile Include="src\work_control\master_native_advice.py" />
+    <Compile Include="tests\test_devtools_continuity.py" />
+    <Compile Include="tests\test_devtools_profile.py" />
+    <Compile Include="tests\test_devtools_reconnect.py" />
+    <Compile Include="tests\test_master_native_advice.py" />
+    <Compile Include="scripts\native_bridge_acceptance.py" />
+    <Compile Include="tests\test_native_bridge_acceptance.py" />
+    <Compile Include="tests\test_native_research_accounting.py" />
+    <Compile Include="tests\test_project_release_packaging.py" />
+    <Compile Include="tests\test_native_precommit_recovery.py" />
   </ItemGroup>
   <ItemGroup>
     <Content Include=".gitattributes" />
@@ -401,6 +425,11 @@
     <Content Include="templates\project-cli-kit\kit-manifest.json" />
     <Content Include="templates\project-cli-kit\README.txt" />
     <Content Include="tests\fixtures\jev_offline_corpus.json" />
+    <Content Include="docs\RESOURCE-COMMAND-MENU.md" />
+    <Content Include="docs\RELEASE-3.2-NATIVE-CONTINUITY.md" />
+    <Content Include="releases\project-cli-capabilities-3.2.0\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.2.0\project-cli-capabilities-3.2.0.zip" />
+    <Content Include="releases\project-cli-capabilities-3.2.0\project-cli-capabilities-3.2.0.zip.sha256" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
 </Project>

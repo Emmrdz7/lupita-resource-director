@@ -38,14 +38,15 @@ class ProjectBridgeResearchTests(unittest.TestCase):
         self.bad_hash = False
         self.fail_archive = False
         self.completed = False
+        self.requested_mode = 'chat'
 
     def raw(self, status):
         value = {'id': self.identity, 'project': 'tcna', 'provider': 'chatgpt',
-                 'advisor': 'chatgpt-personal', 'status': status, 'requested_mode': 'chat',
+                 'advisor': 'chatgpt-personal', 'status': status, 'requested_mode': self.requested_mode,
                  'source': {'advisor': 'chatgpt-personal', 'provider': 'codex-cua-extension',
                             'browser_family': 'chrome', 'extension_instance_id': 'ext',
                             'workspace_name': 'Personal', 'account_email': 'fixture@example.invalid'},
-                 'evidence': {'request_id': self.identity, 'requested_mode': 'chat', 'context_match': True,
+                 'evidence': {'request_id': self.identity, 'requested_mode': self.requested_mode, 'context_match': True,
                               'profile_verified': True, 'mode_verified': True, 'account_verified': True,
                               'send_verified': status in {'pending', 'completed'}, 'verified': status == 'completed'}}
         if status == 'prepared':
@@ -60,6 +61,7 @@ class ProjectBridgeResearchTests(unittest.TestCase):
         if action == 'submit':
             packet = json.loads(Path(kwargs['packet']).read_text())
             self.identity = packet['dossier']['manifest']['request_id']
+            self.assertEqual(packet['requested_mode'], self.requested_mode)
             self.assertEqual(packet['dossier']['manifest']['project'], 'tcna')
             self.assertIn('OWN CONTEXT', packet['dossier']['prompt'])
             return self.raw('queued')
@@ -116,6 +118,18 @@ class ProjectBridgeResearchTests(unittest.TestCase):
         self.assertEqual(changed['status'], 'blocked')
         self.assertEqual(changed['request_id'], first['request_id'])
         self.assertEqual(len(self.calls), calls)
+
+    def test_pro_choice_reaches_broker_and_mode_change_preserves_existing_uuid(self):
+        self.requested_mode = 'pro'
+        first = self.run_advice(requested_mode='pro')
+        self.assertEqual(first['status'], 'pending')
+        self.assertEqual(first['requested_mode'], 'pro')
+        self.assertEqual([c[0] for c in self.calls], ['submit','send','commit'])
+        before = len(self.calls)
+        second = self.run_advice(requested_mode='deep-research')
+        self.assertEqual(second['status'], 'blocked')
+        self.assertEqual(second['request_id'], first['request_id'])
+        self.assertEqual(len(self.calls), before)
 
     def test_completed_report_survives_archive_failure_as_unverified_advice(self):
         self.completed = self.fail_archive = True

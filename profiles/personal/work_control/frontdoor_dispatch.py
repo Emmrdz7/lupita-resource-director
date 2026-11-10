@@ -286,6 +286,8 @@ def _durable_web_research_requested(text):
 
 
 def classify(text, infer_mode=None):
+    if resource_command(text) is not None:
+        return {"kind": "gateway", "reason": "local_resource_menu"}
     if meeting_requested(text):
         return {"kind": "gateway", "reason": "explicit_live_meeting", "mode": "meeting"}
     if _CANCEL.match(text):
@@ -465,6 +467,29 @@ def _research_gateway_steps(context, descriptor):
     return {"injectSteps": [{"ephemeralMessage": message}]}
 
 
+def resource_command(text):
+    match = re.fullmatch(r"\s*/?command(?:\s+(menu|status|list|auto|worker:auto|(?:pool|model|bridge):[A-Za-z0-9_.:/-]{1,160}))?\s*", text)
+    return (match.group(1) or 'menu') if match else None
+
+
+def _resource_menu_steps(context, text):
+    """Run the real local UI through the usual native tool permission path."""
+    project = context["project"]
+    wrapper = context["scope"] / ("work-rpm.ps1" if project == "rpminc" else "work-" + project + ".ps1")
+    _unredirected(wrapper, context["scope"])
+    action = resource_command(text)
+    if action is None:
+        raise ValueError("not_an_exact_resource_command")
+    argv = ["powershell.exe", "-NoProfile", "-File", str(wrapper), "command", "--project", project, action]
+    if any(re.search(r'["&|<>%^!\r\n]', arg) for arg in argv):
+        raise ValueError("shell_unsafe_menu_path")
+    return {"injectSteps": [
+        {"ephemeralMessage": "The user requested the actual local resource selector. The fixed tool opens its window, lists real choices, or applies only the exact explicit option. Show its actual result. Do not invent choices, delegate this command, reinterpret the requested option or invoke the command again. No provider call is needed. This changes future routing constraints only, not this conversation's native gateway model."},
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": subprocess.list2cmdline(argv),
+            "Cwd": str(context["root"]), "WaitMsBeforeAsync": 1000}}}
+    ]}
+
+
 @_audited_frontdoor("prepare", 2)
 def prepare(payload, event, descriptor, *, infer_mode=None, home=None, now=None):
     if event != "pre-invocation" or not isinstance(payload, dict):
@@ -487,7 +512,8 @@ def _prepare_locked(payload, event, descriptor, *, infer_mode=None, home=None, n
         context = _scope(descriptor, payload, home=home, now=now)
         human = latest_human(context)
         _cancel_older_prepared(context, human)
-        meeting = _meeting_decision(context, human)
+        menu_requested = classify(human["text"]).get("reason") == "local_resource_menu"
+        meeting = None if menu_requested else _meeting_decision(context, human)
         if meeting is not None:
             return {}  # Live fragments never create job, task, or worker state.
         job_id = _job_id(context, human)
@@ -509,7 +535,11 @@ def _prepare_locked(payload, event, descriptor, *, infer_mode=None, home=None, n
                 return {"injectSteps": [{"ephemeralMessage": "A resource-director handoff already exists for this human turn. Do not launch a second worker or repeat effects. Summarize its existing tool result or report the exact pending/blocking state."}]} if job.get("phase") in {"PREPARED", "RUNNING", "UNKNOWN_EFFECT", "PENDING"} else {}
             decision = classify(dispatch_text(human["text"]), infer_mode)
             if decision["kind"] != "delegate":
+                if decision["reason"] == "local_resource_menu":
+                    latest_human(context, require_fresh=True)
                 _atomic(meta, {"schema": VERSION, "project": context["project"], "session_key": context["session_key"], "generation": context["generation"], "human_step": human["step_index"], "human_created_at": human["created_at"], "human_sha256": human["text_sha256"], "phase": "GATEWAY", "reason": decision["reason"], "updated_utc": datetime.fromtimestamp(context["now"], timezone.utc).isoformat()})
+                if decision["reason"] == "local_resource_menu":
+                    return _resource_menu_steps(context, human["text"])
                 if decision["reason"] == "durable_web_research":
                     return _research_gateway_steps(context, descriptor)
                 return {}

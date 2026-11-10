@@ -72,11 +72,12 @@ class ProjectBridgeOrchestrationTests(unittest.TestCase):
             packet_path=str(self.root/'packet.md'), local_packet_path=str(self.root/'local.md'),
             metadata_path=str(self.root/'packet.json'), phase_times={}, advice={}, text='Original authorized task\n')
 
-    def choose(self, advisor='deepseek'):
+    def choose(self, advisor='deepseek', advisor_mode='chat'):
         payload = {'model': 'jev-latest', 'answers': {
             'dispatch': {'choice': 'proceed', 'confidence': .9},
             'resource': {'choice': 'g0_v0', 'confidence': .9}, 'reason': {'choice': 'economy'},
-            'advisor': {'choice': advisor, 'confidence': .9}}, 'usage': {'input_tokens': 40, 'output_tokens': 4}}
+            'advisor': {'choice': advisor, 'confidence': .9},
+            'advisor_mode': {'choice':advisor_mode, 'confidence':.9}}, 'usage': {'input_tokens': 40, 'output_tokens': 4}}
         with patch.object(self.jev.jev_router, '_send_request', return_value=payload) as send:
             selected, decision = self.jev.choose(project='tcna', task='Compare algorithmic alternatives for this project',
                 mode='plan', complexity='normal', candidates=[self.worker], usage={}, resource_config={}, shadow=self.worker)
@@ -95,6 +96,19 @@ class ProjectBridgeOrchestrationTests(unittest.TestCase):
         self.assertEqual(set(send.call_args.args[0]['questions']['advisor']['criteria']), {'none', 'chatgpt-personal', 'deepseek'})
         self.assertEqual(decision['bridge']['choice'], 'deepseek')
         self.assertEqual(decision['bridge']['authority'], 'jev')
+
+    def test_jev_selects_exact_available_mode_without_deepseek_downgrade(self):
+        _, decision, send = self.choose('chatgpt-personal', 'pro')
+        self.assertEqual(decision['bridge']['requested_mode'], 'pro')
+        self.assertEqual(set(send.call_args.args[0]['questions']['advisor_mode']['criteria']), {'chat','pro','deep-research'})
+        _, incompatible, _ = self.choose('deepseek', 'pro')
+        self.assertEqual(incompatible['bridge']['status'], 'unavailable')
+        self.assertEqual(incompatible['bridge']['reason'], 'jev_advisor_mode_unavailable')
+        native = {**self.target, 'transport':'chrome-devtools-mcp', 'devtools':{}}
+        self.assertEqual(self.bridge.advisory_modes(native,'chatgpt-personal'), ['chat'])
+        native['devtools']['enabled_modes'] = {'chatgpt':['chat','pro','deep-research'], 'deepseek':['chat']}
+        self.assertEqual(self.bridge.advisory_modes(native,'chatgpt-personal'), ['chat','pro','deep-research'])
+        self.assertEqual(self.bridge.advisory_modes(native,'deepseek'), ['chat'])
 
     def test_none_and_malformed_advisor_never_gain_programmatic_fallback(self):
         for label in ('none', 'chatgpt-enterprise-premium', 'invented'):

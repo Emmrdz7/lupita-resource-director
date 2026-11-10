@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.1.0",
-  "base_release": "project-cli-capabilities-3.1.0",
+  "template_version": "3.2.0",
+  "base_release": "project-cli-capabilities-3.2.0",
   "native_execution_guard_required": true,
   "context_payloads": [],
   "files": [
@@ -15,7 +15,7 @@
     },
     {
       "path": "chat/session-runtime/session_launcher.py",
-      "sha256": "9fb2387358cdd51092f6e444041dd2798556782b62d226d1d28a677b7292c6af"
+      "sha256": "fb7e16ba3da26a774b51516e4ac69e15e447d6f99e9d2a4614825afb3e66dd59"
     },
     {
       "path": "chat/session-runtime/stderr_filter.py",
@@ -55,11 +55,11 @@
     },
     {
       "path": "src/work_control/bridge_director.py",
-      "sha256": "0acab332ca4a5f940904983b854fc082095a4774c9aca9ea50eb42ca96cc7f4a"
+      "sha256": "bf3f624849368e32234a594d52fef0e6173c588e916d622785ad0648d494c9f6"
     },
     {
       "path": "src/work_control/bridge_research.py",
-      "sha256": "02e4169f27efe5acf427e8014065c8dacf772255dc8b05a2801814288f74d9ce"
+      "sha256": "e68628fe6b671d287a08cc220fb1ac0e17760a0ad366a93b4cb608f8d4cea180"
     },
     {
       "path": "src/work_control/broker.py",
@@ -67,11 +67,11 @@
     },
     {
       "path": "src/work_control/browser_control.py",
-      "sha256": "0f1af22d2884d1d66668adf0b2b1b2eb2d37ba0bd297dd371af2dea6dddcbe14"
+      "sha256": "4cfc963e061251277c15da047507def6482fec482ed2ea9b778ec54407a5c94c"
     },
     {
       "path": "src/work_control/cli.py",
-      "sha256": "9e59acbf8122484037ec03ed9ce3437d8107ede162641a1d7c83dbe56df09860"
+      "sha256": "85c6d54758acf61e9d06e76a77986ca6b3051d7b4f2709c5cdcfba7b3155dec2"
     },
     {
       "path": "src/work_control/codex_accounts.py",
@@ -83,7 +83,7 @@
     },
     {
       "path": "src/work_control/director_advice.py",
-      "sha256": "d9f64f9ca36f004a679574c911319e41a589588dee1f8b082af6c59ed0704d32"
+      "sha256": "0556dbc0340ed8830c60f729044dd4c4219f6e41445df2af17c80eb3f93851c4"
     },
     {
       "path": "src/work_control/doctor.py",
@@ -99,7 +99,7 @@
     },
     {
       "path": "src/work_control/frontdoor_dispatch.py",
-      "sha256": "4efacb128453e401eda0933de1d9493cced30388c0cc694626759ff37cfdeabb"
+      "sha256": "d55235f58dc9429e5074806fc4b17f0a3cbbd92813120bc298d1ba8dd6440b49"
     },
     {
       "path": "src/work_control/global_resources.py",
@@ -115,7 +115,7 @@
     },
     {
       "path": "src/work_control/jev_director.py",
-      "sha256": "4a0f9f90ec3e82a98ccc4996b62ffea53187a12ddd1d5d09c00975a8f85ce740"
+      "sha256": "d74e49f6d5302345422b72bfdc5e3bf876c91190c45dbfb2d581e3b79031dd98"
     },
     {
       "path": "src/work_control/jev_evaluation.py",
@@ -198,8 +198,16 @@
       "sha256": "03d6795e862a8fb440c49292a1e8eceb6f4638038d6e769f2ddd36bc7a7e6a13"
     },
     {
+      "path": "src/work_control/resource_menu.py",
+      "sha256": "16ffe468a65f3426cb0afbb8294554c27e38c0baee52a63f4144f6f664d89d22"
+    },
+    {
+      "path": "src/work_control/resource_override.py",
+      "sha256": "667e3406295a015ee1a30f04d5ac555127340766b57ac3b2031a2cabe59fc412"
+    },
+    {
       "path": "src/work_control/router.py",
-      "sha256": "c87e689b4101a1c28a78d9c83cfe73d71d6d9d528569f71b3b2ac79e6e3961ac"
+      "sha256": "c27029950f2a06d1e9bf1d40628342d1ef83d85ea1c565ae647c7d7611a0b0be"
     },
     {
       "path": "src/work_control/security.py",

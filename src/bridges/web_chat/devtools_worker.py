@@ -17,6 +17,14 @@ from uuid import UUID
 
 TRANSPORT = "chrome-devtools-mcp"
 SUPPORTED_ADVISORS = {"chatgpt-personal", "deepseek"}
+SUPPORTED_MODES = {"chatgpt": {"chat", "pro", "deep-research"}, "deepseek": {"chat"}}
+
+
+def enabled_mode(request, config):
+    mode = request.get("requested_mode", "chat")
+    configured = config.get("devtools", {}).get("enabled_modes", {})
+    allowed = configured.get(request.get("provider"), ["chat"]) if isinstance(configured, dict) else []
+    return mode in SUPPORTED_MODES.get(request.get("provider"), set()) and isinstance(allowed, list) and mode in allowed
 
 
 class NativeWorkerError(ValueError):
@@ -105,8 +113,12 @@ def send_text(request):
                     "brief": request["prompt"], "request_uuid": request["id"],
                     "response_format": "Return the final answer with actual newline separators. Form the first line by concatenating BEGIN_WEB_CHAT_RESPONSE: with request_uuid, and the last line by concatenating END_WEB_CHAT_RESPONSE: with request_uuid. Do not echo this JSON or the request marker."}
         return "WEB_CHAT_REQUEST:" + request["id"] + " " + json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
+    allowed_tools=("You may use the selected Deep Research tool and its public-web search and reading tools to research the explicit objective. "
+                   "Do not operate private connected apps or access private sources; do not execute code, send messages, change accounts or modify external data. "
+                   if request.get('requested_mode')=='deep-research' else
+                   "Do not execute code, operate connected apps, send messages, change accounts, or modify external data. ")
     return (f"WEB_CHAT_REQUEST:{request['id']}\n\n"
-            "You are an advisory researcher. Return analysis and recommendations only. Do not execute code, operate connected apps, send messages, change accounts, or modify external data. "
+            "You are an advisory researcher. Return analysis and recommendations only. "+allowed_tools+
             "Use only this explicit brief; do not retrieve private connected data. Public web research is allowed.\n\n"
             f"{request['prompt']}\n\n"
             "Return the final answer enclosed by a begin marker formed by concatenating BEGIN_WEB_CHAT_RESPONSE: with this request UUID, "
@@ -125,15 +137,37 @@ def load_resume(request, config):
 
 
 def source_matches(source, config):
-    """Validate native transport metadata without calling it a CUA extension."""
+    """Preliminary metadata match; the broker separately validates real receipts."""
     native = config.get("devtools", {})
     return (isinstance(source, dict) and source.get("provider") == TRANSPORT
             and source.get("browser_family") == "chrome"
             and source.get("profile_name") == config.get("binding", {}).get("profile_name")
-            and source.get("transport_session_id") == native.get("session_id")
-            and isinstance(native.get("session_id"), str) and bool(native["session_id"])
+            and isinstance(source.get('transport_session_id'),str) and bool(source['transport_session_id'])
+            and (bool(native.get('profile_binding_id')) or source.get("transport_session_id") == native.get("session_id"))
+            and (not native.get('profile_binding_id') or source.get('profile_binding_id')==native['profile_binding_id'])
             and source.get("profile_evidence_sha256") == native.get("profile_evidence_sha256")
             and bool(re.fullmatch(r"[a-f0-9]{64}", str(native.get("profile_evidence_sha256", "")))))
+
+
+def same_source_context(current,previous,config):
+    if current==previous:
+        return True
+    native=config.get('devtools',{})
+    binding=native.get('profile_binding_id')
+    if (not binding or not isinstance(current,dict) or not isinstance(previous,dict)
+            or current.get('profile_binding_id')!=binding or previous.get('profile_binding_id')!=binding
+            or not source_matches(current,config)):
+        return False
+    omitted={'transport_session_id','tab_id'}
+    return {k:v for k,v in current.items() if k not in omitted}=={k:v for k,v in previous.items() if k not in omitted}
+
+
+def _record_reconnection(state,current):
+    previous=state.get('current_source') or state.get('last',{}).get('source') or state['source']
+    if previous!=current:
+        state.setdefault('transport_history',[]).append({'at':now(),'previous_source':previous,'current_source':current})
+    state['current_source']=current
+    state['resume'].update(thread_id=current['transport_session_id'],tab_id=current['tab_id'],url=current['url'])
 
 
 def _base(request, phase):
@@ -148,11 +182,15 @@ def _receipt(request, state, phase, observation):
     evidence = dict(state.get("evidence", {}))
     evidence.update(observation.get("evidence", {}))
     evidence.update(request_id=request["id"], requested_mode=request.get("requested_mode", "chat"))
+    if request.get("requested_mode", "chat") != "chat" and phase != "send" and state.get("preparation_proof"):
+        evidence["mode_preparation_proof"] = state["preparation_proof"]
     result.update(status=observation["status"], answer=observation.get("answer", ""),
                   reason=observation.get("reason", ""), source=observation.get("source", state.get("source")),
                   evidence=evidence, resume=state["resume"], tab_id=state["resume"]["tab_id"])
     if observation["status"] == "prepared":
         result["pending_action"] = {"kind": "commit_prepared_request", "preparation_sha256": state["resume"]["preparation_sha256"]}
+    elif observation.get("pending_action"):
+        result["pending_action"] = observation["pending_action"]
     return result
 
 
@@ -175,9 +213,9 @@ def run(request, config, *, phase="send", driver_factory=None):
         request, _ = validate_input(request, config)
         if request["id"] in config.get("devtools", {}).get("blocked_request_ids", []):
             raise NativeWorkerError("La solicitud histórica incierta está retenida; nunca se reenvía")
-        if request["advisor"] not in SUPPORTED_ADVISORS or request.get("requested_mode", "chat") != "chat":
-            raise NativeWorkerError("Este transporte admite asesoría chat personal/DeepSeek; Pro y Deep Research requieren otra validación")
-        if phase not in {"send", "commit", "observe"}:
+        if request["advisor"] not in SUPPORTED_ADVISORS or not enabled_mode(request, config):
+            raise NativeWorkerError("El modo solicitado no está habilitado y verificado para este proveedor; no se sustituye")
+        if phase not in {"send", "commit", "observe", "confirm_plan"}:
             raise NativeWorkerError("Fase DevTools no admitida")
         if phase == "send" and (request.get("tab_id") is not None or request.get("resume")):
             raise NativeWorkerError("No se migra ni reenvía una solicitud previa de otro transporte")
@@ -208,12 +246,22 @@ def run(request, config, *, phase="send", driver_factory=None):
             result = state.get("last_result") or _receipt(request, state, phase, state["last"])
             return result
         commit_path = root / (request["id"] + ".commit-intent.json")
+        plan_path = root / (request["id"] + ".plan-intent.json")
         if phase == "commit":
             confirmation = request.get("preparation_confirmation", {})
             if confirmation.get("preparation_sha256") != state["resume"].get("preparation_sha256"):
                 raise NativeWorkerError("La confirmación no corresponde a esta preparación")
             if commit_path.exists():
                 phase = "observe"  # A retry can only read; never repeat the click.
+        if phase == "confirm_plan":
+            confirmation = request.get("plan_confirmation", {})
+            plan = state.get("research_plan")
+            if (request.get("requested_mode") != "deep-research" or not commit_path.exists()
+                    or not isinstance(plan, dict) or confirmation.get("plan_sha256") != plan.get("plan_sha256")
+                    or confirmation.get("request_payload_hash") != state.get("broker_payload_hash")):
+                raise NativeWorkerError("La confirmación no corresponde al plan y dossier conservados")
+            if plan_path.exists():
+                phase = "observe"  # Never click Start research twice, including an uncertain first click.
         if driver_factory is None:
             from devtools_browser import BrowserDriver
             driver_factory = BrowserDriver
@@ -225,6 +273,7 @@ def run(request, config, *, phase="send", driver_factory=None):
                     or source.get("account_email") != request["target"].get("expected_email")
                     or source.get("workspace_name") != request["target"].get("workspace_name")
                     or prepared.get("account_verified") is not True or prepared.get("mode_verified") is not True
+                    or (request.get("requested_mode", "chat") != "chat" and prepared.get("selected_mode") != request["requested_mode"])
                     or prepared.get("composer_text") != payload):
                 raise NativeWorkerError("La preparación no verifica perfil, cuenta, modo y texto completo")
             prep_hash = digest({"contract_hash": key, "source": source, "payload_sha256": digest(payload), "evidence_sha256": prepared["evidence_sha256"]})
@@ -234,6 +283,7 @@ def run(request, config, *, phase="send", driver_factory=None):
                              "mode_verified": True, "profile_verified": True, "account_verified": True,
                              "actual_ui_mode": source.get("actual_ui_mode"), "mode_verification_basis": prepared.get("mode_verification_basis"),
                              "deep_think_observed": prepared.get("deep_think_observed"),
+                             "selected_mode": prepared.get("selected_mode"), "mode_selection": prepared.get("mode_selection"),
                              "expected_payload_sha256": digest(payload), "observed_payload_sha256": digest(payload)},
                          resume={"thread_id": source["transport_session_id"], "tab_id": source["tab_id"], "url": source["url"],
                              "contract_hash": key, "prepared": True, "context_match": True, "mode_verified": True,
@@ -242,21 +292,51 @@ def run(request, config, *, phase="send", driver_factory=None):
         elif phase == "commit":
             checked = driver.check_prepared(state, payload)
             if (checked.get("composer_text") != payload or checked.get("account_verified") is not True
-                    or checked.get("mode_verified") is not True or checked.get("source") != state["source"]):
+                    or checked.get("mode_verified") is not True or not same_source_context(checked.get("source"),state["source"],config)):
                 raise NativeWorkerError("La cuenta, pestaña, modo o texto cambiaron antes del envío")
+            _record_reconnection(state,checked['source'])
             _exclusive(commit_path, {"contract_hash": key, "preparation_sha256": state["resume"]["preparation_sha256"], "created_at": now()})
             send_intent = True
+            state["broker_payload_hash"] = request["preparation_confirmation"]["request_payload_hash"]
             state["resume"]["submission_attempt_verified"] = True
             _atomic(path, state)
             observation = driver.commit(state, payload)
+        elif phase == "confirm_plan":
+            checked = driver.check_plan(state, payload)
+            plan = state["research_plan"]
+            if (checked.get("plan") != plan or checked.get("account_verified") is not True
+                    or checked.get("mode_verified") is not True or checked.get("context_match") is not True
+                    or not source_matches(checked.get("source"), config)):
+                raise NativeWorkerError("El plan, contexto o cuenta cambiaron antes de iniciar la investigación")
+            _exclusive(plan_path, {"contract_hash": key, "plan_sha256": plan["plan_sha256"],
+                                  "broker_payload_hash": state["broker_payload_hash"], "created_at": now()})
+            send_intent = True
+            state["resume"]["research_start_attempted"] = True
+            _atomic(path, state)
+            observation = driver.confirm_plan(state, payload)
         else:
             if not commit_path.exists():
                 result = state.get("last_result") or _receipt(request, state, phase, state["last"])
                 return result
             send_intent = True
+            if hasattr(driver,'check_resume'):
+                current=driver.check_resume(state,payload)
+                if current is not None:
+                    _record_reconnection(state,current)
+                    _atomic(path,state)
             observation = driver.observe(state, payload)
-        if observation["status"] not in {"prepared", "pending", "completed", "unknown_effect", "needs_user_auth", "blocked", "rate_limited"}:
+        if observation["status"] not in {"prepared", "pending", "action_required", "completed", "unknown_effect", "needs_user_auth", "blocked", "rate_limited"}:
             raise NativeWorkerError("Estado nativo inválido")
+        if observation.get("pending_action"):
+            plan = observation["pending_action"]
+            if (request.get("requested_mode") != "deep-research" or observation["status"] != "action_required"
+                    or set(plan) != {"kind", "plan_sha256", "plan_text", "control_name"}
+                    or plan.get("kind") != "confirm_research_plan" or not isinstance(plan.get("plan_text"), str)
+                    or not 30 <= len(plan["plan_text"]) <= 32000 or digest(plan["plan_text"]) != plan["plan_sha256"]
+                    or observation.get("evidence", {}).get("context_match") is not True
+                    or observation.get("evidence", {}).get("plan_observed") is not True):
+                raise NativeWorkerError("El plan no acredita su texto completo y el contexto de esta investigación")
+            state["research_plan"] = plan
         if observation["status"] == "completed":
             observed = observation.get("evidence", {})
             if (not observation.get("answer", "").strip() or observed.get("verified") is not True
@@ -265,6 +345,8 @@ def run(request, config, *, phase="send", driver_factory=None):
                 raise NativeWorkerError("La respuesta nativa carece de prueba terminal completa")
         if observation.get("evidence", {}).get("send_verified") is True:
             state["resume"]["submission_observed"] = True
+            if source_matches(observation.get('source'),config):
+                _record_reconnection(state,observation['source'])
         state.update(status=observation["status"], last=observation)
         _atomic(path, state)
         result = _receipt(request, state, phase, observation)
@@ -292,6 +374,8 @@ def run(request, config, *, phase="send", driver_factory=None):
                     result.setdefault("diagnostics", {})["native_transport"] = receipt
                     result.setdefault("evidence", {})["native_receipt_sha256"] = receipt["receipt_sha256"]
                     if state is not None:
+                        if phase == "send" and result.get("status") == "prepared":
+                            state["preparation_proof"] = receipt
                         state["last_result"] = result
                         _atomic(path, state)
                 driver.close()

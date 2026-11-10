@@ -259,6 +259,9 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
            selection_contract: dict | None = None) -> tuple[dict, dict]:
     config = jev_router.load_config()
     choices = operational_candidates(candidates, usage, resource_config, mode)
+    from .resource_override import read as read_override, constrain_workers, constrain_advisors, annotate_request
+    user_override = read_override(project)
+    choices = constrain_workers(choices, user_override)
     decision_id = uuid.uuid4().hex
     record: dict[str, Any] = {
         "decision_id": decision_id, "project": project, "authority": "jev",
@@ -269,6 +272,7 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
         "candidates": [{k: item.get(k) for k in ("profile", "pool", "model", "effort", "cost_class", "quality_tier")}
                        for item in choices],
         "status": "preparing", "automatic_takeover": False,
+        "user_override": user_override,
     }
     from .master_telemetry import active_correlation, record as audit
     correlation = active_correlation(decision_id)
@@ -288,7 +292,10 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
             record["selection_contract"] = body["state"]["selection_contract"]
         from .master_orchestration import advisory_options, add_advisory_question
         advisors = advisory_options(project) if allow_advisory else {}
+        if allow_advisory:
+            advisors = constrain_advisors(advisors, user_override)
         add_advisory_question(body, advisors)
+        annotate_request(body, user_override, advisor_question='advisory' if allow_advisory else None)
         if len(json.dumps(body).encode("utf-8")) > 150000:
             raise ConfigError("Contexto Jev excede el límite local; no se truncará el catálogo")
         _reserve(decision_id, config)
@@ -347,12 +354,26 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
         selected = dict(lookup[label])
         if advisors:
             advisory = jev_router._answer(payload, 'advisory').get('choice')
+            if user_override['advisor'] not in {'auto', 'none'} and advisory != user_override['advisor']:
+                raise ConfigError('Jev no confirmó el Bridge elegido en /command; no se ejecuta una sustitución')
             if advisory not in {'none', *advisors}:
                 raise ConfigError('Jev devolvio una asesoria invalida; no se envia ni sustituye')
+            mode_options = body['questions'].get('advisor_mode',{}).get('criteria',{})
+            mode_answer = jev_router._answer(payload,'advisor_mode') if mode_options else {}
+            advisory_mode = mode_answer.get('choice') if mode_options else 'chat'
+            mode_confidence = mode_answer.get('confidence')
+            if advisory != 'none' and (advisory_mode not in advisors[advisory].get('supported_modes',['chat'])
+                    or mode_options and (advisory_mode not in mode_options or type(mode_confidence) not in (int,float)
+                        or not math.isfinite(mode_confidence) or not 0 < mode_confidence <= 1)
+                    or user_override.get('advisor_mode','auto') != 'auto' and advisory_mode != user_override['advisor_mode']):
+                raise ConfigError('Jev devolvió un modo Bridge no disponible o distinto al elegido; no se degrada')
             selected['advisory'] = advisory
+            selected['advisory_mode'] = advisory_mode if advisory != 'none' else None
             record['advisory'] = advisory
+            record['advisory_mode'] = selected['advisory_mode']
         selected["jev_decision_id"] = decision_id
         selected["selection_authority"] = "jev"
+        selected["user_override"] = user_override
         record.update(status="selected", selected_profile=selected["profile"], confidence=confidence,
                       selected_resource=label,
                       reason=reason, agrees_with_shadow=selected["profile"] == record["shadow_profile"])

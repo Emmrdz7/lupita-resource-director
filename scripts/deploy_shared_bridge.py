@@ -12,11 +12,12 @@ import tempfile
 
 
 SOURCE = Path(__file__).resolve().parents[1]/'src/bridges/web_chat'
-MUTABLE_CONFIGS = {'config.json','personal.json','rpminc.json','station.json','tcna.json','web-reasoning-advisors.json'}
+MUTABLE_CONFIGS = {'config.json','personal.json','rpminc.json','station.json','tcna.json','lupita.json','web-reasoning-advisors.json'}
 REQUIRED_PAYLOAD = {'web_chat_worker.py', 'web_chat_bridge.py', 'research_worker.py', 'browser_transport.py',
     'browser_app_server.py', 'browser_account_menu.py', 'browser_source.py', 'browser_receipts.py', 'browser_diagnostics.py',
     'devtools_transport.py', 'devtools_service.py', 'devtools_worker.py', 'devtools_browser.py', 'devtools_receipts.py',
-    'devtools_launcher.py', 'Start-Bridge-Service.ps1', 'Install-Bridge-Autostart.ps1'}
+    'devtools_launcher.py', 'devtools_profile.py', 'project_browser.py',
+    'Start-Bridge-Service.ps1', 'Install-Bridge-Autostart.ps1'}
 
 
 def sha(data: bytes) -> str:
@@ -141,7 +142,7 @@ def deploy(root: Path, backup: Path, *, source: Path = SOURCE, accept_config_dri
                 atomic_bytes(root/name,data);written.append(name)
         previous=json.loads(before['manifest.json'].decode('utf-8-sig'))
         names=sorted(set(plan['existing_files'])|set(payload))
-        updated={**previous,'version':'1.5.0-native-devtools','updated_at':datetime.now(timezone.utc).isoformat(),
+        updated={**previous,'version':'1.6.0-native-continuity','updated_at':datetime.now(timezone.utc).isoformat(),
             'files':[{'path':name,'sha256':sha((root/name).read_bytes())} for name in names]}
         atomic_bytes(root/'manifest.json',(json.dumps(updated,indent=2,ensure_ascii=False)+'\n').encode('utf-8'))
         written.append('manifest.json')

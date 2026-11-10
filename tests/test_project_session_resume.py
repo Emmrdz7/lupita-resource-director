@@ -178,6 +178,33 @@ class ProjectSessionResumeTests(unittest.TestCase):
                 self.launcher.run(args, self.workspace, self.runtime)
             popen.assert_not_called()
 
+    def test_explicit_exact_uuid_uses_own_native_proof_without_changing_history(self):
+        registry = self.control / 'runtime/remote-control.json'
+        registry.write_text(json.dumps({'sessions': {'tcna': self.record}}), encoding='utf-8')
+        original = {path: path.read_bytes() for path in (registry, self.database, self.saved, self.log)}
+        args = SimpleNamespace(project='tcna', conversation=self.conversation, control_root=self.control)
+        with patch.object(self.launcher.shutil, 'which', return_value='fixture-agy.exe'), \
+             patch.object(self.launcher.subprocess, 'Popen', side_effect=LaunchIntercepted) as popen, \
+             patch.object(self.launcher, 'update_session') as update:
+            with self.assertRaises(LaunchIntercepted):
+                self.launcher.run(args, self.workspace, self.runtime)
+            command = popen.call_args.args[0]
+            self.assertEqual(command[command.index('--conversation') + 1], self.conversation)
+            update.assert_not_called()
+        self.assertEqual(original, {path: path.read_bytes() for path in original})
+
+    def test_explicit_uuid_never_borrows_other_project_or_different_conversation_proof(self):
+        registry = self.control / 'runtime/remote-control.json'
+        args = SimpleNamespace(project='tcna', conversation=self.conversation, control_root=self.control)
+        for sessions in ({'rpminc': self.record}, {'tcna': {**self.record,
+                'conversation_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}}):
+            with self.subTest(sessions=list(sessions)):
+                registry.write_text(json.dumps({'sessions': sessions}), encoding='utf-8')
+                with patch.object(self.launcher.subprocess, 'Popen') as popen:
+                    with self.assertRaises(ValueError):
+                        self.launcher.run(args, self.workspace, self.runtime)
+                    popen.assert_not_called()
+
     def test_ordinary_workspace_summary_resumes_only_matching_project(self):
         self.set_summary(json.dumps([self.workspace.as_uri()]))
         self.assertIsNone(self.launcher.verify_conversation(self.conversation, self.workspace))

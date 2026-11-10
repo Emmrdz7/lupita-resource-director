@@ -71,6 +71,19 @@ class BridgeFrontdoorTests(unittest.TestCase):
         second = self.prepare()
         self.assertFalse(any('toolCall' in row for row in second.get('injectSteps', [])))
 
+    def test_exact_resource_control_injects_real_command_once_without_delegation(self):
+        self.human.update(text='/command pool:openai_personal', text_sha256='b' * 64)
+        result = self.prepare()
+        calls = [row['toolCall'] for row in result['injectSteps'] if 'toolCall' in row]
+        self.assertEqual(len(calls), 1)
+        self.assertIn('command --project tcna pool:openai_personal', calls[0]['args']['CommandLine'])
+        self.assertNotIn('BypassSandbox', calls[0]['args'])
+        self.assertFalse(any('toolCall' in row for row in self.prepare().get('injectSteps', [])))
+        job_id = self.fd._job_id(self.context, self.human)
+        meta, task, _ = self.fd._paths(self.context, job_id)
+        self.assertEqual(json.loads(meta.read_text())['reason'], 'local_resource_menu')
+        self.assertFalse(task.exists())
+
     def test_pending_research_is_not_completed_and_cannot_run_twice(self):
         self.prepare()
         job_id = self.fd._job_id(self.context, self.human)

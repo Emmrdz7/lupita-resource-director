@@ -258,13 +258,16 @@ def run(args, root: Path, runtime: Path) -> int:
     conversation = args.conversation
     previous_record = {}
     native_resume = False
+    # The explicitly requested UUID can reuse only its exact saved native
+    # binding too. Loading that proof must not depend on choosing the UUID by
+    # default; the verifier below still rejects a different project or UUID.
+    try:
+        previous = json.loads((args.control_root / "runtime/remote-control.json").read_text(encoding="utf-8-sig"))
+        previous_record = previous.get("sessions", {}).get(args.project, {})
+    except (OSError, ValueError):
+        pass
     if not conversation:
-        try:
-            previous = json.loads((args.control_root / "runtime/remote-control.json").read_text(encoding="utf-8-sig"))
-            previous_record = previous.get("sessions", {}).get(args.project, {})
-            conversation = previous_record.get("conversation_id", "")
-        except (OSError, ValueError):
-            pass
+        conversation = previous_record.get("conversation_id", "")
     if conversation:
         try:
             verify_conversation(conversation, root)

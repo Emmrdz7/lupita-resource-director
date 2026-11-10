@@ -315,6 +315,8 @@ def select_route(
     resolved_complexity = infer_complexity(task, complexity)
     from . import jev_director
     jev_is_director = jev_director.enabled(project_id)
+    from .resource_override import require_director_for_override
+    require_director_for_override(project_id, jev_is_director)
 
     # Legacy installations keep advisory behavior. Master director mode skips
     # that call and makes one authoritative Jev resource choice below.

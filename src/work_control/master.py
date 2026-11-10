@@ -135,6 +135,9 @@ def _help() -> None:
         "Escribe tu solicitud normalmente y el Director elegirá la ruta del pool.\n"
         "Comandos disponibles:\n"
         "  /help             mostrar esta ayuda\n"
+        "  /command          abrir selector local de bolsa/modelo y Bridge\n"
+        "  /command list     listar opciones reales (también remoto)\n"
+        "  /command <opción> aplicar opción exacta; auto devuelve el control a Jev\n"
         "  /usage            mostrar el panel desde caché, sin sondear proveedores\n"
         "  /refresh          actualizar cuotas reales; no invoca modelos\n"
         "  /queue            mostrar estados de la cola cargada\n"
@@ -147,8 +150,10 @@ def _help() -> None:
         "  /requests         mostrar solicitudes conservadas y su resultado\n"
         "  /logs [capa|ID]   eventos recientes por capa o solicitud\n"
         "  /remote           URL remota de esta sesión Master\n"
-        "  /bridge <advisor> <consulta>   asesoría ChatGPT/DeepSeek con contexto LupItA\n"
+        "  /bridge personal/pro|personal/deep-research|deepseek/chat <consulta> asesoría nativa\n"
         "  /bridge-get <UUID>             ver respuesta conservada; sin proveedores\n"
+        "  /research status|collect <UUID> revisar/recoger investigación nativa existente\n"
+        "  /research confirm-plan <UUID> <SHA256> iniciar únicamente el plan revisado\n"
         "  /reindex          actualizar el índice local del workspace\n"
         "  /resume           agregar la nota de continuidad a la siguiente tarea\n"
         "  /quit             salir\n\n"
@@ -304,6 +309,16 @@ def main(arguments: list[str] | None = None) -> int:
         if lowered in {"/help", "ayuda"}:
             _help()
             continue
+        if lowered == '/command' or lowered.startswith('/command '):
+            from .resource_menu import command
+            try:
+                action = raw.split(' ', 1)[1].strip() if ' ' in raw else ('list' if origin.startswith('remote:') else 'menu')
+                output = command(project_id, action)
+                remote.result = json.dumps(output, ensure_ascii=False)
+                print(remote.result)
+            except Exception as exc:
+                print(f'Selector de recursos: {exc}')
+            continue
         if lowered == "/usage":
             show_panel()
             continue
@@ -322,9 +337,28 @@ def main(arguments: list[str] | None = None) -> int:
                 remote.start()
             print(f'Remote Control: {remote.url or "sin URL; revisa Tailscale"}')
             continue
+        if lowered.startswith('/research '):
+            try:
+                parts=raw.split()
+                if len(parts) not in {3,4}:
+                    raise ValueError('Uso: /research status|collect <UUID> o /research confirm-plan <UUID> <SHA256>')
+                from .master_orchestration import resume_advice
+                output=resume_advice(workspace_root,parts[2],parts[1],plan_sha256=parts[3] if len(parts)==4 else None)
+                remote.result=json.dumps(output,ensure_ascii=False,default=str)
+                print(remote.result)
+            except Exception as exc:
+                print(f'Investigación conservada sin reenvío: {exc}')
+            continue
         if lowered.startswith('/bridge-get '):
             try:
-                output = bridge.get(raw.split(' ', 1)[1].strip())
+                identity=raw.split(' ', 1)[1].strip()
+                from .config import control_root as runtime_control_root
+                native_receipt=runtime_control_root()/'runtime/advisory'/(str(uuid.UUID(identity))+'.json')
+                if native_receipt.is_file() and json.loads(native_receipt.read_text(encoding='utf-8')).get('transport')=='chrome-devtools-mcp':
+                    from .master_orchestration import resume_advice
+                    output=resume_advice(workspace_root,identity,'status')
+                else:
+                    output = bridge.get(identity)
                 remote.result = json.dumps(output, ensure_ascii=False, default=str)
                 print(remote.result)
             except Exception as exc:
@@ -333,7 +367,7 @@ def main(arguments: list[str] | None = None) -> int:
         if lowered.startswith('/bridge '):
             parts = raw.split(' ', 2)
             if len(parts) != 3:
-                print('Uso: /bridge <advisor> <consulta>; advisors: chatgpt-personal, chatgpt-enterprise-standard, chatgpt-enterprise-premium, deepseek')
+                print('Uso: /bridge personal/pro|personal/deep-research|deepseek/chat <consulta>')
                 continue
             request = history.accept(raw)
             record("master", "request_accepted", correlation_id=request['id'],
@@ -342,8 +376,9 @@ def main(arguments: list[str] | None = None) -> int:
                 record("remote", "input_bound", correlation_id=request['id'],
                        delivery_id=remote_delivery, request_id=request['id'])
             try:
-                from .master_advice import ask as ask_advisor
-                output = ask_advisor(workspace_root, control_root, parts[1], parts[2], request_id=request['id'])
+                from .master_orchestration import manual_advice
+                own_context=memory.retrieve().get('context','') if memory.configured else ''
+                output = manual_advice(workspace_root,parts[1],parts[2],request_id=request['id'],context=own_context)
                 remote.result = json.dumps(output, ensure_ascii=False, default=str)
                 print(remote.result)
                 exit_code = 0 if output.get('status') == 'completed' else 2

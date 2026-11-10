@@ -266,7 +266,44 @@ def _session_listing(session: str, listing: str) -> str:
     return "\n".join(lines)
 
 
+def _native_profile_result(project: str, action: str, **options) -> dict[str, Any] | None:
+    """Use the explicitly enrolled existing-profile transport when configured."""
+    project_id = normalize_project(project)
+    path = control_root() / "projects" / project_id / "config" / "project-browser.json"
+    if not path.is_file():
+        return None
+    _task_scope(project_id)
+    cfg = load_json(path)
+    if cfg.get("project") != project_id or cfg.get("transport") != "chrome-devtools-project" or cfg.get("enabled") is not True:
+        raise ConfigError("Existing-profile browser binding is invalid or disabled")
+    if not project_enabled(project_id):
+        raise ConfigError("Project is disabled")
+    module = control_root() / "web-chat-bridge" / "project_browser.py"
+    if not module.is_file():
+        raise ConfigError("Installed existing-profile browser transport is missing")
+    import sys
+    command = [sys.executable, "-B", str(module), "--config", str(path), "--action", action]
+    for name in ("target", "value", "url", "max_chars"):
+        if options.get(name) is not None:
+            command += ["--" + name.replace("_", "-"), str(options[name])]
+    completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=85,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        result = json.loads(completed.stdout)
+    except (ValueError, TypeError) as exc:
+        raise ConfigError("Existing-profile browser returned an invalid response") from exc
+    if completed.returncode:
+        raise ConfigError(result.get("error", "Existing-profile browser action failed"))
+    if "result" in result:
+        result["snapshot"] = redact_secrets(result["result"])[0]
+        result["result"] = result["snapshot"]
+    return result
+
+
 def browser_status(project: str) -> dict[str, Any]:
+    native = _native_profile_result(project, "status")
+    if native is not None:
+        return native
     project_id, config, record = _project_record(project)
     listing = ""
     error = None
@@ -327,6 +364,9 @@ def browser_set_enabled(enabled: bool, confirmation: str | None = None) -> dict[
 
 
 def browser_open(project: str) -> dict[str, Any]:
+    native = _native_profile_result(project, "open")
+    if native is not None:
+        return native
     project_id, config, record = _project_record(project)
     if not project_enabled(project_id):
         raise ConfigError(f"Project '{project_id}' is disabled")
@@ -374,6 +414,9 @@ def browser_close(project: str) -> dict[str, Any]:
 
 
 def browser_tabs(project: str, max_chars: int | None = None) -> dict[str, Any]:
+    native = _native_profile_result(project, "tabs", max_chars=max_chars)
+    if native is not None:
+        return native
     project_id, config, record = _project_record(project)
     if not bool(config.get("execution_enabled", False)):
         raise ConfigError("Browser evidence capture is disabled")
@@ -427,6 +470,9 @@ def _snapshot_path_from_output(text: str) -> Path | None:
 
 
 def browser_snapshot(project: str, max_chars: int | None = None) -> dict[str, Any]:
+    native = _native_profile_result(project, "snapshot", max_chars=max_chars)
+    if native is not None:
+        return native
     project_id, config, record = _project_record(project)
     if not bool(config.get("execution_enabled", False)):
         raise ConfigError("Browser evidence capture is disabled")
@@ -484,6 +530,9 @@ def browser_find(
     text: str,
     max_chars: int = 2500,
 ) -> dict[str, Any]:
+    native = _native_profile_result(project, "find", value=text, max_chars=max_chars)
+    if native is not None:
+        return native
     project_id, config, record = _project_record(project)
     query = text.replace("\x00", "").strip()
     if not query:
@@ -1054,6 +1103,9 @@ def browser_action(
     tab: int | None = None,
     max_chars: int = 2500,
 ) -> dict[str, Any]:
+    native = _native_profile_result(project, action, target=target, value=value, url=url, max_chars=max_chars)
+    if native is not None:
+        return native
     # Lock inspection, authorization, consumption and execution together. The
     # page/user may still change state outside this lock: this is not a DOM CAS.
     project_id = normalize_project(project)

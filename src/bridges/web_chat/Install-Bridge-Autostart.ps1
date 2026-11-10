@@ -1,9 +1,9 @@
 <#
 Installs a current-user, hidden logon readiness/start task from the sealed Bridge payload. It never changes
 browser settings, logs in, refreshes evidence, or grants another profile.
-After a full service/browser restart, stale enrollment is reported in
-devtools-service-readiness.json; the owner must verify the personal anchors
-again. No automatic retries or recurring Chrome permission prompts are added.
+After a full service/browser restart, enrolled own-profile markers recover only
+the dedicated advisor routes. Missing markers or changed profiles remain blocked.
+Chrome may still require its own Allow prompt; this task never bypasses it.
 #>
 [CmdletBinding(SupportsShouldProcess=$true)]
 param(
@@ -43,5 +43,5 @@ $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interact
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 if ($PSCmdlet.ShouldProcess($taskName, 'Register hidden current-user Bridge readiness task')) {
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description $description -Force | Out-Null
-    Write-Output "Installed $taskName. It reuses the live service; a full restart requires fresh personal-profile verification."
+    Write-Output "Installed $taskName. Durable enrolled routes reconnect without resending tasks. Chrome may require Allow after a new connection."
 }

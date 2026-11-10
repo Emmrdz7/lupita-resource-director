@@ -253,6 +253,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="command", required=True)
+    menu = sub.add_parser("command", help="Interactive local resource selector; no provider calls")
+    menu.add_argument("--project", required=True)
+    menu.add_argument("action", nargs="?", default="menu")
+    menu.add_argument("--list", dest="list_options", action="store_true")
 
     sub.add_parser("doctor")
     status = sub.add_parser("status")
@@ -624,6 +628,10 @@ def _director_route_record(route: dict[str, Any]) -> dict[str, Any]:
 
 def _render_director_route(route: dict[str, Any]) -> None:
     record = _director_route_record(route)
+    override = route.get('selected', {}).get('user_override', {})
+    if override and (override.get('worker', {}).get('kind') != 'auto' or override.get('advisor') != 'auto'):
+        from .resource_override import describe
+        print(describe(override))
     if route.get("selection_authority") == "jev":
         print("DIRECCIÓN: JEV | PROGRAMÁTICO: SHADOW | motivo: " + str(route.get("jev", {}).get("reason", "no informado")))
     print(
@@ -816,6 +824,10 @@ def main(arguments: list[str] | None = None) -> int:
     as_json = bool(args.json)
 
     try:
+        if args.command == 'command':
+            from .resource_menu import command
+            _print_json(command(args.project, 'list' if args.list_options else args.action))
+            return 0
         if args.command == "doctor":
             payload = run_doctor()
             _print_json(payload) if as_json else _render_doctor(payload)

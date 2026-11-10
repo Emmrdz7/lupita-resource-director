@@ -13,6 +13,9 @@ foreach ($file in @($Python, $Launcher, $ServiceConfig)) {
 }
 $report = Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ServiceState))) 'devtools-service-readiness.json'
 $bridgeArgs = @('-u', $Launcher, '--config', $ServiceConfig, '--state', $ServiceState, '--ensure', '--report', $report)
-if ($ExpectedSession) { $bridgeArgs += @('--expected-session', $ExpectedSession) }
+# Durable own-profile enrollment supersedes volatile process session IDs. The
+# launcher validates that binding against its original independent evidence.
+$bindingFile = Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ServiceState))) 'devtools-profile-binding.json'
+if ($ExpectedSession -and -not (Test-Path -LiteralPath $bindingFile -PathType Leaf)) { $bridgeArgs += @('--expected-session', $ExpectedSession) }
 & $Python @bridgeArgs
 exit $LASTEXITCODE

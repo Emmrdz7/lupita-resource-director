@@ -77,6 +77,8 @@
     <Compile Include="work_control\vendor_worker.py" />
     <Compile Include="work_control\verification.py" />
     <Compile Include="work_control\work_memory_worker.py" />
+    <Compile Include="work_control\resource_menu.py" />
+    <Compile Include="work_control\resource_override.py" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="cli\Start-Personal-AI.ps1" />

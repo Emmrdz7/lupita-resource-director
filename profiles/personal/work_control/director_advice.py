@@ -133,9 +133,10 @@ def prepare_advice(packet, *, execution_budget=None):
         common = dict(project=packet.project, task_id=packet.request_id or packet.packet_id,
                       brief=brief, workspace=packet.root, policy=policy,
                       bridge_root=control_root()/'web-chat-bridge', selected_advisor=decision['choice'])
-        if _task_kind(packet) == 'research':
+        requested_mode = decision.get('requested_mode') or 'chat'
+        if _task_kind(packet) == 'research' or requested_mode != 'chat':
             from .bridge_research import run_research_advice
-            packet.advice = run_research_advice(**common)
+            packet.advice = run_research_advice(**common, requested_mode=requested_mode)
             packet.advice['workflow'] = 'durable_research'
         else:
             packet.advice=run_advice(**common, task_kind=_task_kind(packet),

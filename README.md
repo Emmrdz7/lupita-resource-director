@@ -10,9 +10,9 @@ Master prints a scoped pool panel at startup, on `/usage`, and after tasks. The 
 
 For Codex workers, private `launch.json` may explicitly enable `master_codex_network_access`. FULL approval alone does not enable network access. The worker keeps its workspace sandbox and inherited controls, and gets a task-specific temporary directory. Configuration is not proof of successful HTTPS access; check real worker evidence before rollout. Restart an idle Master to load source changes; startup does not execute the pending queue automatically.
 
-No live config, provider state, browser profile, session, Obsidian vault, memory, or RPMINC-specific data is included. The Bridge code is staged, but the last Personal account test did not finish and Standard/DeepSeek routes are not certified.
+No live config, provider state, browser profile, session, Obsidian vault, memory, or project-specific data is included. Current provider readiness is established by each private installation's account, mode and transport receipts. Retired Enterprise accounts remain excluded.
 
-## Project CLI capability release 3.0.0
+## Project CLI capability release 3.2.0
 
 `templates/project-cli-kit` is now the canonical modular runtime for Personal,
 Station, RPMINC function packaging and future empty-context CLIs. It includes
@@ -23,7 +23,9 @@ runtime byte-for-byte; RPMINC links the canonical code without importing its
 business source or context.
 
 The downloadable local artifact is under
-`releases/project-cli-capabilities-3.0.0`. Installing it into live external
+`releases/project-cli-capabilities-3.2.0`. Installing it into live external
 controllers still requires reviewed exact roots, a stopped target session and
 target-specific acceptance. No commit, remote push or merge request has been
-performed.
+performed by building this artifact.
+
+Version 3.2 includes the real `/command` resource selector, explicit project-local worker and advisor-mode preferences, and native Bridge continuity. See [release notes](docs/RELEASE-3.2-NATIVE-CONTINUITY.md) and [selector commands](docs/RESOURCE-COMMAND-MENU.md). Changes to a running session take effect only through the installed controller's supported update path; publishing source is not a live acceptance result.

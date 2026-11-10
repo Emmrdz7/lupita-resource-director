@@ -118,6 +118,53 @@ class NativeWorkerTests(unittest.TestCase):
         self.assertEqual(self.run_native()["status"], "blocked")
         self.assertEqual(FakeDriver.preparations, 0)
 
+    def test_explicitly_enabled_pro_still_requires_observed_pro_selection(self):
+        self.request['requested_mode'] = 'pro'
+        self.config['devtools']['enabled_modes'] = {'chatgpt': ['chat', 'pro']}
+        self.assertEqual(self.run_native()['status'], 'blocked')
+        self.assertEqual(FakeDriver.sends, 0)
+
+    def test_research_plan_start_is_separate_durable_once_only_action(self):
+        self.request['requested_mode'] = 'deep-research'
+        self.config['devtools']['enabled_modes'] = {'chatgpt': ['chat', 'deep-research']}
+        plan = {'kind': 'confirm_research_plan', 'plan_text': 'Research only the supplied synthetic public objective.',
+                'control_name': 'Start research'}
+        plan['plan_sha256'] = worker.digest(plan['plan_text'])
+        class ResearchDriver(FakeDriver):
+            starts = 0
+            def prepare(this, payload):
+                return {**super().prepare(payload), 'selected_mode': 'deep-research'}
+            def commit(this, state, payload):
+                type(this).sends += 1
+                return {'status': 'action_required', 'answer': '', 'source': this.source,
+                        'pending_action': plan,
+                        'evidence': {'context_match': True, 'send_verified': True, 'plan_observed': True}}
+            def check_plan(this, state, payload):
+                return {'plan': plan, 'account_verified': True, 'mode_verified': True,
+                        'context_match': True, 'source': this.source}
+            def confirm_plan(this, state, payload):
+                type(this).starts += 1
+                raise RuntimeError('Connection lost after Start research')
+        prepared = worker.run(self.request,self.config,phase='send',driver_factory=ResearchDriver)
+        self.assertEqual(prepared['status'], 'prepared', prepared)
+        committed = worker.run(self.commit_request(prepared),self.config,phase='commit',driver_factory=ResearchDriver)
+        self.assertEqual(committed['status'], 'action_required', committed)
+        confirmation = {**self.request, 'plan_confirmation': {'plan_sha256': plan['plan_sha256'], 'request_payload_hash': 'c'*64}}
+        first = worker.run(confirmation,self.config,phase='confirm_plan',driver_factory=ResearchDriver)
+        self.assertEqual(first['status'], 'unknown_effect', first)
+        second = worker.run(confirmation,self.config,phase='confirm_plan',driver_factory=ResearchDriver)
+        self.assertEqual(second['status'], 'completed', second)
+        self.assertEqual(ResearchDriver.starts, 1)
+        self.assertEqual(ResearchDriver.sends, 1)
+
+    def test_research_plan_requires_original_dossier_hash(self):
+        self.request['requested_mode'] = 'deep-research'
+        self.config['devtools']['enabled_modes'] = {'chatgpt': ['deep-research']}
+        request = {**self.request, 'plan_confirmation': {'plan_sha256':'a'*64, 'request_payload_hash':'c'*64}}
+        result = worker.run(request,self.config,phase='confirm_plan',driver_factory=FakeDriver)
+        self.assertEqual(result['status'], 'blocked')
+        self.assertEqual(FakeDriver.sends, 0)
+
     def test_native_source_never_uses_legacy_extension_identity(self):
         prepared = self.run_native()
         source = prepared["source"]

@@ -12,7 +12,7 @@ the broker must reserve its UUID before actions and recover uncertainty by readi
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -51,8 +51,8 @@ def observed_page_urls(text: str, page_id: int) -> list[str]:
     prefix=r'^'+re.escape(str(page_id))+r': '
     result=[]
     for line in text.splitlines():
-        bare=re.fullmatch(prefix+r'(https://\S+?)(?: \[selected\])?$',line)
-        titled=re.fullmatch(prefix+r'.+ \((https://\S+)\)(?: \[selected\])?$',line) if bare is None else None
+        bare=re.fullmatch(prefix+r'(https?://\S+?)(?: \[selected\])?$',line)
+        titled=re.fullmatch(prefix+r'.+ \((https?://\S+)\)(?: \[selected\])?$',line) if bare is None else None
         match=bare or titled
         if match:
             result.append(match.group(1))
@@ -78,7 +78,7 @@ class ProfileEnrollment:
     browser_access_approved: bool = False
     allowed_page_urls: tuple[str, ...] = ()
 
-    def validate(self, expected_profile: str) -> None:
+    def validate(self, expected_profile: str, *, require_fresh: bool=True) -> None:
         try:
             observed = datetime.fromisoformat(self.verified_at.replace("Z", "+00:00"))
             age = (datetime.now(timezone.utc) - observed).total_seconds()
@@ -86,7 +86,7 @@ class ProfileEnrollment:
             raise TransportError("Missing independently verified profile enrollment") from exc
         if (self.browser_access_approved is not True or self.profile_name != expected_profile
                 or not self.approval_reference.strip() or len(self.approval_reference) > 1000
-                or not re.fullmatch("[a-f0-9]{64}", self.proof_sha256) or not 0 <= age <= 900
+                or not re.fullmatch("[a-f0-9]{64}", self.proof_sha256) or age < 0 or require_fresh and age > 900
                 or not self.allowed_page_urls or any(not isinstance(u, str) or len(u) > 3000 for u in self.allowed_page_urls)):
             raise TransportError("Explicit browser approval and fresh exact-profile enrollment are required")
 
@@ -131,13 +131,24 @@ class StdioMCP:
 
     def __init__(self, argv: list[str], *, cwd: str | Path, env: dict[str, str] | None = None,
                  expected_profile: str, enrollment: ProfileEnrollment | None = None,
-                 expected_version: str = "1.12.0"):
+                 expected_version: str = "1.12.0", marker_binding=None, allowed_origins=None):
         if not argv or any(not isinstance(v, str) or not v or "\x00" in v for v in argv):
             raise ValueError("An explicit executable argument array is required")
         if not isinstance(expected_profile, str) or not expected_profile.strip():
             raise ValueError("An exact expected profile is required")
+        from devtools_profile import OwnedProfileBinding, origin
+        self.allowed_origins=frozenset(ORIGINS if allowed_origins is None else allowed_origins)
+        if not self.allowed_origins or any(origin(value)!=value for value in self.allowed_origins):
+            raise ValueError('An explicit scoped origin registry is required')
+        self.marker_binding=OwnedProfileBinding(**marker_binding) if isinstance(marker_binding,dict) else marker_binding
+        self._require_marker_discovery=self.marker_binding is not None
+        if self.marker_binding is not None:
+            self.marker_binding.validate(expected_profile)
+            if (enrollment is None or self.marker_binding.original_evidence_sha256!=enrollment.proof_sha256
+                    or not set(self.marker_binding.origins)<=self.allowed_origins):
+                raise TransportError('Marker enrollment does not match the original approved profile')
         if enrollment is not None:
-            enrollment.validate(expected_profile)
+            enrollment.validate(expected_profile,require_fresh=self.marker_binding is None)
         self.expected_profile, self.enrollment = expected_profile, enrollment
         self.expected_version = expected_version
         self.session_id = str(uuid.uuid4())
@@ -152,6 +163,7 @@ class StdioMCP:
         self._page_grants: dict[int, str] = {}
         self._authorized_once: set[int] = set()
         self._snapshots: dict[int, tuple[ProtocolReceipt, float]] = {}
+        self._marker_claims: dict[int,dict] = {}
         self.last_receipt: ProtocolReceipt | None = None
         self.stderr_excerpt = bytearray()
         options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
@@ -333,9 +345,9 @@ class StdioMCP:
             raise TransportError("Page ID was not uniquely observed")
         parsed = urlsplit(urls[0])
         origin = parsed.scheme + "://" + parsed.netloc
-        if origin not in ORIGINS or parsed.username or parsed.password:
+        if origin not in self.allowed_origins or parsed.username or parsed.password:
             raise TransportError("Page is outside the two enrolled advisor origins")
-        if page_id not in self._authorized_once and urls[0] not in self.enrollment.allowed_page_urls:
+        if page_id not in self._authorized_once and (self._require_marker_discovery or urls[0] not in self.enrollment.allowed_page_urls):
             raise TransportError("Page is not an independently verified personal-profile anchor")
         if page_id in self._authorized_once:
             previous = urlsplit(self._page_grants[page_id])
@@ -376,6 +388,83 @@ class StdioMCP:
         return self.call_tool('evaluate_script', {'pageId':page_id,'function':DEEP_THINK_FUNCTION,
             'args':[uid]}, timeout=timeout)
 
+    def enroll_owned_marker(self,page_id:int,binding,*,timeout=20):
+        """Initial install requires this session's already authorized exact page."""
+        from devtools_profile import OwnedProfileBinding,matches
+        selected=OwnedProfileBinding(**binding) if isinstance(binding,dict) else binding
+        selected.validate(self.expected_profile)
+        if selected.original_evidence_sha256!=self.enrollment.proof_sha256:
+            raise TransportError('Marker enrollment refers to another approved profile')
+        self.authorize_page(page_id,self._last_inventory)
+        if urlsplit(self._page_grants[page_id]).scheme+'://'+urlsplit(self._page_grants[page_id]).netloc not in selected.origins:
+            raise TransportError('Page is outside the requested marker origins')
+        old=self.marker_binding
+        self.marker_binding=selected
+        try:
+            receipt=self.call_tool('evaluate_script',{'pageId':page_id,'function':selected.install_function()},timeout=timeout)
+            if not matches(receipt.result,selected,install=True):
+                raise TransportError('Profile marker conflicted or was not stored')
+            self._record_marker_claim(page_id,receipt)
+            return receipt
+        except (ValueError,RuntimeError):
+            self.marker_binding=old
+            raise
+
+    def _record_marker_claim(self,page_id,receipt):
+        from devtools_profile import evaluation_value
+        urls=observed_page_urls('\n'.join(b['text'] for b in self._last_inventory.result['content']),page_id)
+        observed=evaluation_value(receipt.result)
+        if len(urls)!=1 or not isinstance(observed,dict) or observed.get('url')!=urls[0]:
+            raise TransportError('Marker page has no unique current inventory entry')
+        self._authorized_once.add(page_id)
+        self._page_grants[page_id]=urls[0]
+        claim={'binding_id':self.marker_binding.binding_id,'marker_sha256':self.marker_binding.marker_sha256,
+            'page_id':page_id,'url':urls[0],'session_id':self.session_id,
+            'evidence_source':'lupita_owned_profile_marker','receipt':receipt.metadata(),
+            'protocol_receipt':asdict(receipt)}
+        self._marker_claims[page_id]=claim
+        return claim
+
+    def read_owned_marker(self,page_id:int,*,timeout=20):
+        from devtools_profile import READ_FUNCTION,matches
+        if self.marker_binding is None:
+            raise TransportError('No durable owned-marker enrollment is configured')
+        receipt=self.call_tool('evaluate_script',{'pageId':page_id,'function':READ_FUNCTION},timeout=timeout)
+        if not matches(receipt.result,self.marker_binding):
+            return None,receipt
+        return self._record_marker_claim(page_id,receipt),receipt
+
+    def rediscover_owned_pages(self,expected_urls:dict,*,timeout=20):
+        """Read only own markers on exact dedicated URLs; never adopt user chats."""
+        if self.marker_binding is None or not isinstance(expected_urls,dict) or not 1<=len(expected_urls)<=8:
+            raise TransportError('Durable marker and bounded dedicated routes are required')
+        result,missing=self.discover_owned_pages(expected_urls,timeout=timeout)
+        if missing:
+            raise TransportError('Dedicated routes absent or owned marker missing: '+','.join(missing))
+        return result
+
+    def discover_owned_pages(self,expected_urls:dict,*,timeout=20):
+        """Metadata inventory + only our key on exact saved URLs, never page text."""
+        if self.marker_binding is None or not isinstance(expected_urls,dict) or not 1<=len(expected_urls)<=8:
+            raise TransportError('Durable marker and bounded dedicated routes are required')
+        inventory=self.call_tool('list_pages',{},timeout=timeout)
+        body='\n'.join(b['text'] for b in inventory.result['content'])
+        ids=[int(i) for i in re.findall(r'^(\d+): ',body,re.M)]
+        result,missing={},[]
+        for logical,url in expected_urls.items():
+            found=[i for i in ids if observed_page_urls(body,i)==[url]]
+            if len(found)>8:
+                raise TransportError('Dedicated route inventory is ambiguous: '+str(logical))
+            claims=[]
+            for page_id in found:
+                claim,_=self.read_owned_marker(page_id,timeout=timeout)
+                if claim is not None: claims.append(claim)
+            if len(claims)>1:
+                raise TransportError('Multiple matching dedicated pages: '+str(logical))
+            if claims: result[logical]=claims[0]
+            else: missing.append(logical)
+        return result,missing
+
     def _validate_arguments(self, name: str, args: dict) -> None:
         if not isinstance(args, dict):
             raise TransportError("Tool arguments must be an object")
@@ -388,6 +477,18 @@ class StdioMCP:
         if name == "list_pages":
             return
         page_id = args.get("pageId")
+        if name=='evaluate_script' and self.marker_binding is not None:
+            from devtools_profile import READ_FUNCTION,origin
+            function=args.get('function')
+            if function in {READ_FUNCTION,self.marker_binding.install_function()}:
+                if set(args)!={'pageId','function'} or type(page_id) is not int or time.monotonic()-self._inventory_at>60:
+                    raise TransportError('Own-marker access requires a fresh exact inventory entry')
+                urls=observed_page_urls('\n'.join(b['text'] for b in self._last_inventory.result['content']),page_id)
+                if len(urls)!=1 or origin(urls[0]) not in self.marker_binding.origins:
+                    raise TransportError('Own-marker read is outside its enrolled origin')
+                if function!=READ_FUNCTION and page_id not in self._authorized_once:
+                    raise TransportError('Marker installation requires an already independently approved page')
+                return
         if (type(page_id) is not int or page_id not in self._page_grants
                 or time.monotonic() - self._inventory_at > 60):
             raise TransportError("Target page lacks a fresh advisor-origin grant")
@@ -416,8 +517,20 @@ class StdioMCP:
         field = "value" if name == "fill" else "text" if name == "type_text" else None
         if field and (not isinstance(args.get(field), str) or len(args[field].encode("utf-8")) > 240000 or "\x00" in args[field]):
             raise TransportError("Invalid bounded text argument")
-        if name == "press_key" and args.get("key") not in {"Enter", "Escape", "Tab"}:
-            raise TransportError("Only explicit Enter/Escape/Tab actions are allowed")
+        if name == 'press_key' and args.get('key') in {'ArrowLeft','ArrowRight'}:
+            snapshot, observed = self._snapshots.get(page_id,(None,0))
+            if (urlsplit(self._page_grants[page_id]).hostname!='chatgpt.com' or snapshot is None
+                    or time.monotonic()-observed>60):
+                raise TransportError('Power arrows require a fresh enrolled ChatGPT control')
+            body='\n'.join(block['text'] for block in snapshot.result['content'])
+            focused=[line for line in body.splitlines() if re.match(r'^\s*uid=\d+_\d+ menuitem "Potencia" ',line)
+                and re.search(r'\bfocused\b',line)
+                and 'keyshortcuts="ArrowLeft ArrowRight"' in line
+                and re.search(r'description="[^"\n]*[1-5] de 5\.',line)]
+            if len(focused)!=1:
+                raise TransportError('Left/right is restricted to the observed focused Potencia control')
+        elif name == "press_key" and args.get("key") not in {"Enter", "Escape", "Tab"}:
+            raise TransportError("This keyboard action is not permitted")
 
     def close(self) -> None:
         if self._closed:

@@ -290,6 +290,17 @@ def plan_advice(*, project, task_kind, complexity, mode, risk='normal', config,
                    provider=candidates[0]['provider'], candidates=candidates, latency_bound_seconds=p['timeout_seconds'])
 
 
+def advisory_modes(config, advisor):
+    """Configured eligibility only; every invocation still verifies visible UI."""
+    provider = 'deepseek' if advisor == 'deepseek' else 'chatgpt'
+    supported = ['chat'] if provider == 'deepseek' else ['chat', 'pro', 'deep-research']
+    if config.get('transport') == 'chrome-devtools-mcp':
+        configured = config.get('devtools', {}).get('enabled_modes', {})
+        enabled = configured.get(provider, ['chat']) if isinstance(configured, dict) else []
+        return [mode for mode in supported if isinstance(enabled, list) and mode in enabled]
+    return supported
+
+
 def advisory_catalog(project, mode, *, root=None, policy_path=None):
     """Read-only operational catalogue for Jev; no browser, memory or model calls."""
     if mode in {'meeting', 'browser'}:
@@ -312,14 +323,17 @@ def advisory_catalog(project, mode, *, root=None, policy_path=None):
             'deepseek': 'Independent technical reasoning, mathematical or algorithmic analysis, debugging hypotheses and alternative approaches. Advice needs local verification; never a refusal, safety or permission bypass.',
         }
         native = config.get('transport') == 'chrome-devtools-mcp'
+        advisor_modes = {row['advisor']: advisory_modes(config, row['advisor']) for row in planned.get('candidates', [])}
+        supported_modes = [value for value in ('chat', 'pro', 'deep-research') if any(value in modes for modes in advisor_modes.values())]
         return {'enabled': planned['status'] == 'selected', 'reason': planned['reason'],
                 'advisors': {row['advisor']: descriptions[row['advisor']]
                              for row in planned.get('candidates', [])},
                 'timeout_seconds': policy['timeout_seconds'], 'max_prompt_bytes': policy['max_prompt_bytes'],
-                'supported_modes': ['chat'] if native else ['chat', 'pro', 'deep-research'],
-                'mode_availability': ('Native transport supports chat advice only; DeepThink can be selected within DeepSeek chat. '
-                    'ChatGPT Work is recorded as observed UI, never relabeled Pro or Deep Research.' if native
-                    else 'Every requested UI mode still requires fresh observed availability; configuration is not proof.'),
+                'supported_modes': supported_modes, 'advisor_modes': advisor_modes,
+                'mode_purpose': {'chat':'Bounded ordinary advice; DeepSeek DeepThink remains within chat.',
+                    'pro':'ChatGPT actual Pro power selection for demanding nonurgent analysis; no silent downgrade.',
+                    'deep-research':'ChatGPT actual research tool for extensive source-backed investigation; durable plan/start/collect phases.'},
+                'mode_availability': 'Only configured eligible modes are offered. Every requested UI mode still requires fresh observed availability; subscription, configuration and Work UI are not mode proof.',
                 'web_quota': 'not_exposed', 'identity_checked_before_send': True,
                 'guidance': 'Use at most one advisor when substantial nonurgent analysis benefits from it. None for simple edits, live meetings, urgent operations, direct browser actions or purely local facts. Preserve the local executor for actions and verification. Do not rotate advisors to evade refusal, account limits or permissions.'}
     except Exception:
