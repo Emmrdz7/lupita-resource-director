@@ -132,6 +132,10 @@ def command(project, action="menu"):
     project = normalize_project(project)
     if action == "status":
         return {"project": project, "state": overrides.read(project), "cache_only": True}
+    if action == "manual":
+        return open_tree(project)
+    if action == "tree":
+        return resource_report(project)
     if action == "menu":
         return open_menu(project)
     data = catalog(project)
@@ -151,7 +155,7 @@ def command(project, action="menu"):
                     for mode in data.get('advisor_modes', {}).get(advisor, ['chat'])
                     if mode in {'chat','pro','deep-research'}]
         return {"project": project, "options": options, "state": data["state"],
-                "state_error": data["state_error"], "cache_only": True,
+                "state_error": data["state_error"], "cache_only": True, "breakdown": resource_report(project, data=data),
                 "instruction": "Usa /command <option> con el identificador completo; no números cambiantes."}
     if data["state_error"] and action != "auto":
         raise ConfigError(data["state_error"])
@@ -176,3 +180,125 @@ def command(project, action="menu"):
         raise ConfigError("Usa /command list, status, auto o un identificador exacto de la lista")
     value = apply_selection(project, worker, advisor, advisor_mode=advisor_mode)
     return {"project": project, "status": "saved", "state": value, "display": overrides.describe(value)}
+
+
+def local_usage(project):
+    """Measured local assignments/outcomes, never a fictitious model quota."""
+    import json, sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    from . import jev_router
+    report = {"decisions": 0, "selected": 0, "outcomes": 0, "profiles": {}, "gateway_turns": 0}
+    try:
+        path = jev_router._state_path().parent / 'director.sqlite'
+        if path.is_file():
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+                rows = [(r[0],json.loads(r[1])) for r in db.execute('SELECT id,record FROM decisions')]
+                outcomes = {r[0]:json.loads(r[1]) for r in db.execute('SELECT decision_id,record FROM outcomes ORDER BY created,rowid')}
+            for identity,row in rows:
+                if row.get('project') != project: continue
+                report['decisions'] += 1
+                if row.get('status') != 'selected': continue
+                report['selected'] += 1
+                count = report['profiles'].setdefault(row['selected_profile'], {'assignments':0,'outcomes':0,'reported_tokens':None})
+                count['assignments'] += 1
+                outcome = outcomes.get(identity)
+                if outcome:
+                    report['outcomes'] += 1; count['outcomes'] += 1
+                    usage = outcome.get('usage') or {}
+                    tokens = usage.get('total_tokens')
+                    if type(tokens) is int: count['reported_tokens'] = (count['reported_tokens'] or 0) + tokens
+        from .config import config_dir
+        for job in (config_dir().parent/'runtime/frontdoor/jobs').glob('*.json'):
+            value = json.loads(job.read_text(encoding='utf-8'))
+            if value.get('project') == project and value.get('phase') == 'GATEWAY': report['gateway_turns'] += 1
+    except (OSError,ValueError,sqlite3.Error,KeyError,ConfigError): report['partial'] = True
+    return report
+
+
+def resource_report(project, data=None):
+    data = data or catalog(project)
+    try: usage = load_usage()
+    except (ConfigError,OSError,ValueError): usage = {}
+    measured = local_usage(project); groups = {}
+    for row in data['workers']:
+        pool = row['pool']; model = row.get('model') or row['profile']
+        item = groups.setdefault(pool, {'quota_scope':'shared_pool','remaining_percent':usage.get('pools',{}).get(pool,{}).get('remaining_percent'), 'models':{}})
+        item['models'].setdefault(model,[]).append({'profile':row['profile'],'effort':row.get('effort'), 'usage':measured['profiles'].get(row['profile'],{'assignments':0,'outcomes':0,'reported_tokens':None})})
+    return {'project':project,'pools':groups,'bridges':{key:{'modes':data.get('advisor_modes',{}).get(key,['chat']),'quota':'not_exposed'} for key in data['advisors']},'observations':measured,'notes':'Cuota por bolsa compartida. Tokens locales solo si reportados; asignación no equivale a ejecución verificada.'}
+
+
+def decision_trace(project, choices, usage, *, stage, record, advisors=None, selected=None):
+    """Auditable inputs and structured outcome; no private reasoning transcript."""
+    import sys
+    def emit(line): print(line, file=sys.stderr, flush=True)
+    if stage == 'catalog':
+        emit('JEV [1/3] CATÁLOGO · '+project+' · decisión '+record['decision_id'])
+        grouped = {}
+        for row in choices: grouped.setdefault((row['pool'],row.get('model','?')),[]).append(row.get('effort','?'))
+        for (pool,model),efforts in sorted(grouped.items()):
+            percent = usage.get('pools',{}).get(pool,{}).get('remaining_percent')
+            emit('  '+pool+' > '+str(model)+' > '+', '.join(sorted(set(str(v) for v in efforts)))+' | bolsa restante '+str(percent if percent is not None else 'no informada')+'% (compartida)')
+        for name,value in (advisors or {}).items():
+            modes = value.get('supported_modes', ['chat']) if isinstance(value,dict) else ['chat']
+            emit('  BRIDGE '+name+' > '+', '.join(modes)+' | cuota web no expuesta')
+        emit('JEV [2/3] EVALÚA · capacidad, consumo y margen disponible; modo '+str(record.get('task_mode'))+'; override '+str(record.get('user_override',{}).get('worker')))
+        totals=local_usage(project); learning=record.get('shadow_learning',{})
+        emit('SHADOW · decisiones totales '+str(totals['decisions'])+' | seleccionadas '+str(totals['selected'])+' | resultados '+str(totals['outcomes'])+' | ejemplos compatibles con esta clase '+str(learning.get('examples','no informado'))+' | mensajes en gateway sin Jev '+str(totals['gateway_turns']))
+    elif stage == 'selected':
+        emit('JEV [3/3] DECISIÓN · '+selected['pool']+' > '+str(selected.get('model'))+' > '+str(selected.get('effort'))+' | criterio '+str(record.get('reason'))+' | confianza '+str(record.get('confidence'))+' | '+str(record.get('decision_duration_seconds'))+'s')
+        bridge=record.get('bridge',{})
+        emit('BRIDGE · '+str(selected.get('advisory') or bridge.get('choice') or 'none')+' | modo '+str(selected.get('advisory_mode') or bridge.get('requested_mode') or bridge.get('mode') or 'ninguno'))
+        emit('SHADOW · propuesta '+str(record.get('shadow_profile'))+' | coincide '+str(record.get('agrees_with_shadow'))+' | autoridad solo Jev')
+    else: emit('JEV [DETENIDO] · decisión '+record['decision_id']+' · '+str(record.get('error','sin selección')))
+
+
+def open_tree(project):
+    import tkinter as tk
+    from tkinter import ttk,messagebox
+    data=catalog(project); report=resource_report(project,data=data)
+    window=tk.Tk();window.title('LupItA /command manual · '+project);window.geometry('1050x650')
+    frame=ttk.Frame(window,padding=12);frame.pack(fill='both',expand=True)
+    ttk.Label(frame,text='Bolsa → modelo → esfuerzo. Bridges → asesor → modo.',font=('Segoe UI',13,'bold')).pack(anchor='w')
+    ttk.Label(frame,text='Elige hojas del árbol; puedes cambiar trabajador y asesor antes de Aplicar.').pack(anchor='w')
+    pane=ttk.Frame(frame);pane.pack(fill='both',expand=True,pady=10)
+    tree=ttk.Treeview(pane,columns=('quota','calls','tokens'),show='tree headings',selectmode='browse')
+    tree.heading('#0',text='Recurso / modelo / esfuerzo');tree.column('#0',width=570)
+    for key,label in [('quota','Bolsa restante'),('calls','Asignaciones locales'),('tokens','Tokens reportados')]:tree.heading(key,text=label);tree.column(key,width=130)
+    y=ttk.Scrollbar(pane,orient='vertical',command=tree.yview);x=ttk.Scrollbar(pane,orient='horizontal',command=tree.xview)
+    tree.configure(yscrollcommand=y.set,xscrollcommand=x.set);tree.grid(row=0,column=0,sticky='nsew');y.grid(row=0,column=1,sticky='ns');x.grid(row=1,column=0,sticky='ew');pane.rowconfigure(0,weight=1);pane.columnconfigure(0,weight=1)
+    selection=dict(worker=data['state']['worker'],advisor=data['state']['advisor'],advisor_mode=data['state'].get('advisor_mode','auto')); actions={}
+    def insert(parent,text,action=None,values=()):
+        key=tree.insert(parent,'end',text=text,values=values,open=True)
+        if action:actions[key]=action
+        return key
+    insert('','Automático · Jev elige trabajador',('worker',{'kind':'auto'}))
+    for pool,details in report['pools'].items():
+        p=insert('',pool,('worker',{'kind':'pool','value':pool}),values=(str(details['remaining_percent'])+'% compartida','',''))
+        for model,variants in sorted(details['models'].items()):
+            m=insert(p,model)
+            for v in sorted(variants,key=lambda r:['none','low','medium','high','xhigh','max','ultra'].index(r['effort']) if r['effort'] in ['none','low','medium','high','xhigh','max','ultra'] else 99):
+                u=v['usage'];insert(m,v['effort'] or 'default',('worker',{'kind':'profile','value':v['profile']}),values=('misma bolsa',u['assignments'],u['reported_tokens'] if u['reported_tokens'] is not None else 'no informado'))
+    b=insert('','Bridges · asesoría / investigación')
+    insert(b,'Automático · Jev elige asesor',('advisor',('auto','auto')));insert(b,'Sin asesor',('advisor',('none','auto')))
+    for advisor,details in report['bridges'].items():
+        a=insert(b,advisor)
+        for mode in details['modes']:insert(a,mode,('advisor',(advisor,mode)),values=('no expuesta','',''))
+    label=ttk.Label(frame,text='Selección: '+overrides.describe(data['state']),wraplength=1000);label.pack(anchor='w')
+    def choose(_event):
+        picked=tree.selection()
+        if not picked or picked[0] not in actions:return
+        kind,value=actions[picked[0]]
+        if kind=='worker':selection['worker']=value
+        else:selection['advisor'],selection['advisor_mode']=value
+        label.configure(text='Selección: '+str(selection))
+    tree.bind('<<TreeviewSelect>>',choose)
+    result={'status':'cancelled','project':project}
+    def save(auto=False):
+        try:
+            value=apply_selection(project,{'kind':'auto'} if auto else selection['worker'],'auto' if auto else selection['advisor'],advisor_mode='auto' if auto else selection['advisor_mode'])
+            result.update(status='saved',state=value);window.destroy()
+        except Exception as e:messagebox.showerror('No se cambió la selección',str(e),parent=window)
+    buttons=ttk.Frame(frame);buttons.pack(fill='x',pady=10)
+    ttk.Button(buttons,text='Aplicar selección',command=save).pack(side='left');ttk.Button(buttons,text='Auto · devolver control a Jev',command=lambda:save(True)).pack(side='left',padx=10);ttk.Button(buttons,text='Cancelar',command=window.destroy).pack(side='right')
+    window.mainloop();return result

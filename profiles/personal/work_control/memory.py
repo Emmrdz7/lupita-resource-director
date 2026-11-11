@@ -786,6 +786,8 @@ def build_context(project, *, mode, query='', max_chars=None):
             sections.append('## ' + name + '\n' + text)
             sources.append(name)
     rendered = '\n\n'.join(sections)[:budget]
+    import sys
+    print('OBSIDIAN · '+project_id+' | '+str(vault.get('category','unknown'))+' | caché '+str(bool(vault.get('from_cache')))+' | contexto adjunto '+str(len(context))+' caracteres de vault | fuentes locales '+str(len(sources)),file=sys.stderr,flush=True)
     try:
         from .service_telemetry import active_correlation, record, safe_token
         record('obsidian', 'context_attached', correlation_id=active_correlation(),

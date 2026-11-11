@@ -359,6 +359,7 @@
     <Compile Include="templates\project-cli-kit\src\work_control\resource_override.py" />
     <Compile Include="templates\project-cli-kit\command_templates.py" />
     <Compile Include="tests\test_resource_override.py" />
+    <Compile Include="tests\test_resource_visibility.py" />
     <Compile Include="tests\test_project_browser.py" />
     <Compile Include="tests\test_native_binding_receipts.py" />
     <Compile Include="src\bridges\web_chat\project_browser.py" />
@@ -427,9 +428,9 @@
     <Content Include="tests\fixtures\jev_offline_corpus.json" />
     <Content Include="docs\RESOURCE-COMMAND-MENU.md" />
     <Content Include="docs\RELEASE-3.2-NATIVE-CONTINUITY.md" />
-    <Content Include="releases\project-cli-capabilities-3.2.0\manifest.json" />
-    <Content Include="releases\project-cli-capabilities-3.2.0\project-cli-capabilities-3.2.0.zip" />
-    <Content Include="releases\project-cli-capabilities-3.2.0\project-cli-capabilities-3.2.0.zip.sha256" />
+    <Content Include="releases\project-cli-capabilities-3.3.1\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.3.1\project-cli-capabilities-3.3.1.zip" />
+    <Content Include="releases\project-cli-capabilities-3.3.1\project-cli-capabilities-3.3.1.zip.sha256" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
 </Project>

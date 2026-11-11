@@ -1043,6 +1043,9 @@ def _refresh_codex_account(data: dict[str, Any], account: dict[str, Any] | None 
     models_result = snapshot.get("models")
     models = _codex_models(models_result if isinstance(models_result, dict) else {})
     record["available_models"] = models
+    if isinstance(models_result,dict) and isinstance(models_result.get('data'),list):
+        record['available_model_efforts'] = {str(item.get('id') or item.get('model')):[e.get('reasoningEffort') for e in item.get('supportedReasoningEfforts',[]) if isinstance(e,dict)] for item in models_result['data'] if isinstance(item,dict)}
+        record['models_observed_at'] = now_text
     record["available"] = available
     record["disabled_by_user"] = False
     record["updated_at"] = now_text

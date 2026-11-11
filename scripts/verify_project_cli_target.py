@@ -15,7 +15,7 @@ TARGETS = {"rpminc", "personal", "station", "tcna", "smurfit", "new-project"}
 def verify(target: str) -> dict:
     if target not in TARGETS:
         raise ValueError("unsupported target")
-    release = REPO / "releases/project-cli-capabilities-3.2.0"
+    release = REPO / "releases/project-cli-capabilities-3.3.1"
     manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
     archive = release / manifest["artifact"]
     actual = hashlib.sha256(archive.read_bytes()).hexdigest()

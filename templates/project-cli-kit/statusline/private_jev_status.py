@@ -29,7 +29,7 @@ def director_evidence(config, evidence):
     authority = ("JEV: DIRECTOR AI | decisiones " + count("decisions")
                  + " | selecciones " + count("selected") + " | resultados " + count("outcomes"))
     shadow = ("PROGRAMATICO: SHADOW | ejemplos " + count("learning_examples")
-              + " | resultados aprendidos " + count("learning_feedback")
+              + " (decisiones seleccionadas de este proyecto) | resultados aprendidos " + count("learning_feedback")
               + " | predicciones aprendidas " + count("learned_shadow_predictions")
               + " | sin relevo automatico")
     return authority, shadow

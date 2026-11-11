@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.2.0",
-  "base_release": "project-cli-capabilities-3.2.0",
+  "template_version": "3.3.1",
+  "base_release": "project-cli-capabilities-3.3.1",
   "native_execution_guard_required": true,
   "context_payloads": [],
   "files": [
@@ -23,7 +23,7 @@
     },
     {
       "path": "statusline/private_jev_status.py",
-      "sha256": "4ae85c2c899e34f0b952b7c67b73dcf48ee0ac4404564ca52c3cfd7da840f8b2"
+      "sha256": "b32b012d8aa1badd77dabe57dc13da20e8aceae01ff0c83f52d6c5e67c948d25"
     },
     {
       "path": "statusline/private_memory_status.py",
@@ -75,7 +75,7 @@
     },
     {
       "path": "src/work_control/codex_accounts.py",
-      "sha256": "ddf1d6dd384ee891ec6dbed1886e8db8a8596d1aefcec989615c7916220ef0ff"
+      "sha256": "8017acb2c6223e61cd5cfdb497956beb3fdb8531160f652af364171641be4805"
     },
     {
       "path": "src/work_control/config.py",
@@ -99,7 +99,7 @@
     },
     {
       "path": "src/work_control/frontdoor_dispatch.py",
-      "sha256": "d55235f58dc9429e5074806fc4b17f0a3cbbd92813120bc298d1ba8dd6440b49"
+      "sha256": "9ee9581d6b03c98aa914868930688612d4e7941b2632f82bf2d2f21727f26ab4"
     },
     {
       "path": "src/work_control/global_resources.py",
@@ -115,7 +115,7 @@
     },
     {
       "path": "src/work_control/jev_director.py",
-      "sha256": "d74e49f6d5302345422b72bfdc5e3bf876c91190c45dbfb2d581e3b79031dd98"
+      "sha256": "bb60b590e9334d65f976289b74f38e3aca60cf623e0c61b82d564717b374ab90"
     },
     {
       "path": "src/work_control/jev_evaluation.py",
@@ -123,7 +123,7 @@
     },
     {
       "path": "src/work_control/jev_router.py",
-      "sha256": "0f0dcd9fbc11dfdd1dc385d09eef69b74744a14bd625f02a37834df57eab30cb"
+      "sha256": "a826c71ce11eeca4bd863439bb48855518b444a6bd8d66e901f546c55a38f4e0"
     },
     {
       "path": "src/work_control/jev_telemetry.py",
@@ -143,7 +143,7 @@
     },
     {
       "path": "src/work_control/memory.py",
-      "sha256": "c7880b639424af0123bc38248dd6da538e39a869bd300dfaaded80defca4c7b4"
+      "sha256": "7ccd92a9b9069622e8a21cfacdc28391192e642e4d675d80aeb43ab7269baac9"
     },
     {
       "path": "src/work_control/memory_cache_worker.py",
@@ -199,7 +199,7 @@
     },
     {
       "path": "src/work_control/resource_menu.py",
-      "sha256": "16ffe468a65f3426cb0afbb8294554c27e38c0baee52a63f4144f6f664d89d22"
+      "sha256": "1f2cee1b7cbfb6cfa6100049768f71fa49b75711e6454b759ad1d5847f03db6a"
     },
     {
       "path": "src/work_control/resource_override.py",

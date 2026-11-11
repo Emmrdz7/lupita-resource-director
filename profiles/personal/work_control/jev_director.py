@@ -270,6 +270,8 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
         audit("jev", "decision_requested", correlation_id=correlation,
               decision_id=decision_id, candidate_count=len(choices),
               task_sha256=record["task_hash"], mode=mode)
+        from .resource_menu import decision_trace
+        decision_trace(project, choices, usage, stage='catalog', record=record, advisors={k:{'supported_modes':bridge_catalog.get('advisor_modes',{}).get(k,['chat'])} for k in bridge_catalog.get('advisors',{})})
         decision_started = time.monotonic()
         payload = jev_router._send_request(body, config)
         record["decision_duration_seconds"] = round(time.monotonic() - decision_started, 3)
@@ -353,6 +355,7 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
                       selected_resource=label,
                       reason=reason, agrees_with_shadow=selected["profile"] == record["shadow_profile"])
         _write(record)
+        decision_trace(project, choices, usage, stage='selected', record=record, selected=selected)
         audit("jev", "decision_selected", correlation_id=correlation,
               decision_id=decision_id, profile=safe_token(selected["profile"]),
               pool=safe_token(selected.get("pool") or "unknown"),

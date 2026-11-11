@@ -513,7 +513,7 @@ def _send_request(body: dict[str, Any], config: dict[str, Any]) -> dict[str, Any
     """One AI choice, shared call budget, hard wall deadline, no retries."""
     if config.get("api_url", DEFAULT_CONFIG["api_url"]) != DEFAULT_CONFIG["api_url"]:
         raise JevUnavailable("unsupported_endpoint")
-    if (not isinstance(body, dict) or set(body.get("questions", {})) != {"dispatch", "resource", "reason"}
+    if (not isinstance(body, dict) or not ({"dispatch", "resource", "reason"} <= set(body.get("questions", {})) <= {"dispatch", "resource", "reason", "advisor", "advisor_mode"})
             or any(q.get("type") != "choice" or not isinstance(q.get("criteria"), dict)
                    for q in body["questions"].values())):
         raise JevUnavailable("invalid_response")

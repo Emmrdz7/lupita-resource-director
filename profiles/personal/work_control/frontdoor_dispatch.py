@@ -288,7 +288,7 @@ def _durable_web_research_requested(text):
 def classify(text, infer_mode=None):
     if resource_command(text) is not None:
         return {"kind": "gateway", "reason": "local_resource_menu"}
-    if meeting_requested(text):
+    if meeting_requested(text) or re.match(r"^\s*meeting mode\b",text,re.I):
         return {"kind": "gateway", "reason": "explicit_live_meeting", "mode": "meeting"}
     if _CANCEL.match(text):
         return {"kind": "cancel", "reason": "human_cancel"}
@@ -306,9 +306,7 @@ def classify(text, infer_mode=None):
     mode = infer_mode(text, "auto") if infer_mode is not None else "review"
     if mode in {"browser", "meeting"}:
         return {"kind": "gateway", "reason": "project_browser_or_meeting_route", "mode": mode}
-    if _QUESTION.match(text) and len(text) < 600 and not _ACTION.search(text):
-        return {"kind": "gateway", "reason": "short_question"}
-    if not _ACTION.search(text) and len(text.strip()) < 600:
+    if re.fullmatch(r"\s*(?:hola|hello|hi|hey|gracias|thanks|thank you|buenos dias|buenas tardes)[!,. \s]*", text, re.I):
         return {"kind": "gateway", "reason": "simple_conversation"}
     return {"kind": "delegate", "reason": "substantial_explicit_human_task", "mode": mode}
 
@@ -468,7 +466,7 @@ def _research_gateway_steps(context, descriptor):
 
 
 def resource_command(text):
-    match = re.fullmatch(r"\s*/?command(?:\s+(menu|status|list|auto|worker:auto|(?:pool|model|bridge):[A-Za-z0-9_.:/-]{1,160}))?\s*", text)
+    match = re.fullmatch(r"\s*/?command(?:\s+(menu|manual|tree|status|list|auto|worker:auto|(?:pool|model|bridge):[A-Za-z0-9_.:/-]{1,160}))?\s*", text)
     return (match.group(1) or 'menu') if match else None
 
 
@@ -753,7 +751,7 @@ def _execute_locked(descriptor, job_id, *, home=None, now=None, runner=None, emi
         env["AI_CONTROL_FRONTDOOR_PROJECT"] = context["project"]
         # No browser capability/authentication overrides and no provider choice.
         try:
-            completed = (runner or subprocess.run)(argv, cwd=context["root"], env=env, stdin=subprocess.DEVNULL,
+            completed = (runner or _run_visible)(argv, cwd=context["root"], env=env, stdin=subprocess.DEVNULL,
                                                    capture_output=True, text=True, timeout=1250)
             result = _compact_result(completed)
             phase = ("PENDING" if result["state"] == "PENDING_RESEARCH" else
@@ -786,3 +784,22 @@ def status(descriptor):
             counts[key] = counts.get(key, 0) + 1
     result["observed_jobs"] = counts
     return result
+
+
+def _run_visible(argv, *, cwd, env, stdin, capture_output, text, timeout):
+    import tempfile,threading
+    with tempfile.TemporaryFile() as output:
+        child_env=dict(env or os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+        child=subprocess.Popen(argv,cwd=cwd,env=child_env,stdin=stdin,stdout=output,stderr=subprocess.PIPE)
+        chunks=[]
+        def drain():
+            for raw in iter(child.stderr.readline,b''):
+                line=raw.decode('utf-8',errors='replace');chunks.append(line)
+                print(line,end='',file=sys.stderr,flush=True)
+        reader=threading.Thread(target=drain,daemon=True);reader.start()
+        try: child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill();child.wait();raise
+        finally: reader.join(timeout=3)
+        output.seek(0);stdout=output.read().decode('utf-8',errors='replace')
+        return subprocess.CompletedProcess(argv,child.returncode,stdout,''.join(chunks)[-65536:])

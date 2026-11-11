@@ -153,11 +153,34 @@ def validate_snapshot(account: dict[str, Any], snapshot: dict[str, Any]) -> dict
 
 def expand_routing(routing: dict[str, Any]) -> dict[str, Any]:
     """Duplicate model profiles by real account without altering quality metadata."""
+    routing = expand_observed_agy(routing)
     if not accounts_configured():
         return routing
     accounts = load_accounts()
     expanded = copy.deepcopy(routing)
     profiles = expanded.get("profiles", {})
+    # Extend the configured executors only with provider-observed model/effort pairs.
+    try:
+        from .config import load_usage
+        observed_usage = load_usage()
+    except (ConfigError,OSError,ValueError): observed_usage = {}
+    seeds = [(name,row) for name,row in list(profiles.items()) if row.get('agent') == 'codex']
+    if seeds:
+        for account in accounts:
+            observed = observed_usage.get('pools',{}).get(account['pool'],{})
+            if not account.get('enabled') or observed.get('account_verified') is not True: continue
+            for model, efforts in observed.get('available_model_efforts',{}).items():
+                if model not in observed.get('available_models',[]) or not isinstance(efforts,list): continue
+                family = next((part for part in ('astra','terra','luna','sol') if part in model),None)
+                seed_name, seed = next(((n,r) for n,r in seeds if family and family in str(r.get('model'))),seeds[0])
+                for effort in efforts:
+                    if effort not in {'none','low','medium','high','xhigh','max','ultra'}: continue
+                    if any(r.get('model') == model and r.get('effort') == effort for r in profiles.values()): continue
+                    name = 'observed-codex-'+re.sub(r'[^a-z0-9-]','-',model.lower())+'-'+effort
+                    profiles[name] = dict(seed,model=model,effort=effort,enabled=True,catalog_basis='provider_model_list')
+                    for mode, candidates in expanded.get('modes',{}).items():
+                        prototype = next((v for v in candidates if v.get('profile') == seed_name),None)
+                        if prototype is not None: candidates.append(dict(prototype,profile=name))
     original = {key: value for key, value in profiles.items() if value.get("agent") == "codex"}
     for name in original:
         profiles.pop(name)
@@ -179,3 +202,29 @@ def expand_routing(routing: dict[str, Any]) -> dict[str, Any]:
                 result.extend(dict(candidate, profile=name + "--" + account["id"]) for account in accounts)
         expanded["modes"][mode] = result
     return expanded
+
+
+def expand_observed_agy(routing):
+    """Only real fixed-effort AGY IDs from authenticated catalog metadata."""
+    try:
+        from .config import load_usage
+        usage=load_usage()
+    except (ConfigError,OSError,ValueError):return routing
+    result=copy.deepcopy(routing);profiles=result.get('profiles',{})
+    for pool in ('antigravity_gemini','antigravity_claude_gpt'):
+        observed=usage.get('pools',{}).get(pool,{})
+        seeds=[(name,row) for name,row in list(profiles.items()) if row.get('agent')=='agy' and row.get('pool')==pool]
+        if not seeds or not observed.get('models_observed_at'):continue
+        for model in observed.get('available_models',[]):
+            if not isinstance(model,str):continue
+            match=re.search(r'-(low|medium|high|xhigh|max)$',model)
+            if not match:continue
+            effort=match[1]
+            if any(row.get('model')==model and row.get('effort')==effort for row in profiles.values()):continue
+            seed_name,seed=next(((n,r) for n,r in seeds if str(r.get('model','')).split('-')[0]==model.split('-')[0]),seeds[0])
+            name='observed-agy-'+re.sub(r'[^a-z0-9-]','-',model.lower())
+            profiles[name]=dict(seed,model=model,effort=effort,enabled=True,catalog_basis='provider_model_list')
+            for candidates in result.get('modes',{}).values():
+                prototype=next((v for v in candidates if v.get('profile')==seed_name),None)
+                if prototype is not None:candidates.append(dict(prototype,profile=name))
+    return result
