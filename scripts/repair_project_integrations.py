@@ -119,7 +119,8 @@ exit $LASTEXITCODE
     if any(char in str(release) + str(scope) for char in ' \"'):
         raise RuntimeError('Native hook requires a validated space-free controller path')
     def event(name):
-        return {'type': 'command', 'command': command + name, 'timeout': 4}
+        current = command.replace('project_director_hook.py', 'native_command_hook.py') if name == 'pre-invocation' else command
+        return {'type': 'command', 'command': current + name, 'timeout': 4}
     hooks['project-director-continuity'] = {
         'PreInvocation': [event('pre-invocation')],
         'PostToolUse': [{'matcher': '*', 'hooks': [event('post-tool')]}],

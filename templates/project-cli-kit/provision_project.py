@@ -126,6 +126,20 @@ def command_quote(value):
         raise ProvisionError('Command path contains a quote')
     return '"'+str(value)+'"'
 
+
+def native_hook_path(value):
+    """AGY's hook command launcher requires unquoted Windows short paths."""
+    if os.name != 'nt':return command_quote(value)
+    import ctypes
+    value=Path(value);cursor=value;missing=[]
+    while not cursor.exists():missing.append(cursor.name);cursor=cursor.parent
+    buffer=ctypes.create_unicode_buffer(32768)
+    if not ctypes.windll.kernel32.GetShortPathNameW(str(cursor),buffer,len(buffer)):
+        raise ProvisionError('Native hook path cannot be resolved')
+    result=str(Path(buffer.value).joinpath(*reversed(missing)))
+    if any(c in result for c in ' "'):raise ProvisionError('Native hook needs a space-free controller path')
+    return result
+
 def ps_quote(value):
     return "'"+str(value).replace("'","''")+"'"
 
@@ -260,9 +274,10 @@ def make_plan(project,name,root,*,control_root=DEFAULT_CONTROL,kit_dir=None,plan
         'policy':'Only new explicit human turns from this exact registered session can dispatch; unknown effects never replay.'})
     descriptor_path=private/'project-descriptor.json'
     python=Path(sys.executable)
-    hook_command=command_quote(python)+' -B '+command_quote(hook)+' --descriptor '+command_quote(descriptor_path)+' --event '
+    hook_command=native_hook_path(python)+' -B '+native_hook_path(hook)+' --descriptor '+native_hook_path(descriptor_path)+' --event '
     def event(name):
-        return {'type':'command','command':hook_command+name,'timeout':4}
+        current=hook_command.replace('project_director_hook.py','native_command_hook.py') if name=='pre-invocation' else hook_command
+        return {'type':'command','command':current+name,'timeout':4}
     json_file(root/'.agents/hooks.json',{'project-director-continuity':{
         'PreInvocation':[event('pre-invocation')],
         'PostToolUse':[{'matcher':'*','hooks':[event('post-tool')]}],'Stop':[event('stop')]}})

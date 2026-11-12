@@ -312,7 +312,7 @@ def main(arguments: list[str] | None = None) -> int:
         if lowered == '/command' or lowered.startswith('/command '):
             from .resource_menu import command
             try:
-                action = raw.split(' ', 1)[1].strip() if ' ' in raw else ('list' if origin.startswith('remote:') else 'menu')
+                action = raw.split(' ', 1)[1].strip() if ' ' in raw else ('list' if origin.startswith('remote:') else 'manual')
                 output = command(project_id, action)
                 remote.result = json.dumps(output, ensure_ascii=False)
                 print(remote.result)

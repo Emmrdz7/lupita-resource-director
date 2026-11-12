@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FIXED = (
+    "native_command_hook.py",
     "project_director_hook.py",
     "chat/session-runtime/remote_registry.py",
     "chat/session-runtime/session_launcher.py",
@@ -35,8 +36,8 @@ def build() -> dict:
         files.append({"path": relative, "sha256": sha256(path)})
     return {
         "schema": 1,
-        "template_version": "3.3.1",
-        "base_release": "project-cli-capabilities-3.3.1",
+        "template_version": "3.3.2",
+        "base_release": "project-cli-capabilities-3.3.2",
         "native_execution_guard_required": True,
         "context_payloads": [],
         "files": files,

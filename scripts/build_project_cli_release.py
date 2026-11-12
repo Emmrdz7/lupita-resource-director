@@ -9,10 +9,11 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = REPO / "templates" / "project-cli-kit"
-VERSION = "3.3.1"
+VERSION = "3.3.2"
 NAME = "project-cli-capabilities-" + VERSION
 OUTPUT = REPO / "releases" / NAME
 ROOT_FILES = (
+    "native_command_hook.py",
     "README.txt", "kit-manifest.json", "provision_project.py", "upgrade_existing.py",
     "memory_initialize.py", "project_director_hook.py", "research_templates.py", "command_templates.py",
     "runtime_templates.py", "build_kit_manifest.py", "statusline_dispatcher.py", "project-cli-template.pyproj",

@@ -358,6 +358,9 @@
     <Compile Include="templates\project-cli-kit\src\work_control\resource_menu.py" />
     <Compile Include="templates\project-cli-kit\src\work_control\resource_override.py" />
     <Compile Include="templates\project-cli-kit\command_templates.py" />
+    <Compile Include="templates\project-cli-kit\native_command_hook.py" />
+    <Compile Include="scripts\install_local_commands.py" />
+    <Compile Include="tests\test_native_command_hook.py" />
     <Compile Include="tests\test_resource_override.py" />
     <Compile Include="tests\test_resource_visibility.py" />
     <Compile Include="tests\test_project_browser.py" />
@@ -427,6 +430,10 @@
     <Content Include="templates\project-cli-kit\README.txt" />
     <Content Include="tests\fixtures\jev_offline_corpus.json" />
     <Content Include="docs\RESOURCE-COMMAND-MENU.md" />
+    <Content Include="docs\LOCAL-COMMAND.md" />
+    <Content Include="releases\project-cli-capabilities-3.3.2\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.3.2\project-cli-capabilities-3.3.2.zip" />
+    <Content Include="releases\project-cli-capabilities-3.3.2\project-cli-capabilities-3.3.2.zip.sha256" />
     <Content Include="docs\RELEASE-3.2-NATIVE-CONTINUITY.md" />
     <Content Include="releases\project-cli-capabilities-3.3.1\manifest.json" />
     <Content Include="releases\project-cli-capabilities-3.3.1\project-cli-capabilities-3.3.1.zip" />

@@ -136,3 +136,16 @@ Each managed result retains result.json and task-metrics.json: human request,
 packet, selected account/model/pool, real worker/courier tokens when reported,
 phase timings, actual managed request wall time, evidence hashes and check results.
 No web-token counter, dollar price or quality benchmark is invented.
+
+Local /command (3.3.2)
+
+The PreInvocation host opens the scrollable local resource tree directly and
+terminates before inference. Slash discovery remains a skill registration,
+but no model, Jev decision, injected tool call or agent permission is needed.
+The typed input can remain a local transcript event in Antigravity. It is not
+submitted for inference. The first native human request must match exactly;
+own-session checks and an at-most-once journal prevent cross-project handling
+or replay. Ordinary turns forward to the sealed original continuity hook.
+Auto/Apply change only this project's override; Cancel changes nothing.
+Existing projects can install only this companion using install_local_commands,
+without swapping runtime releases, restarting sessions or interrupting jobs.

@@ -83,6 +83,7 @@
     <Compile Include="statusline_dispatcher.py" />
     <Compile Include="upgrade_existing.py" />
     <Compile Include="command_templates.py" />
+    <Compile Include="native_command_hook.py" />
     <Compile Include="src\work_control\resource_menu.py" />
     <Compile Include="src\work_control\resource_override.py" />
   </ItemGroup>

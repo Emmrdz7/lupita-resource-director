@@ -6,7 +6,7 @@ The selector is local code, not a menu invented by a model. It does not query a 
 
 | Input | Result |
 |---|---|
-| `/command` | Opens the local interactive window. Master remote input returns the text list. |
+| `/command` | Opens the scrollable local tree directly before inference. Master remote input returns the text list. |
 | `/command manual` | Opens a scrollable pool/model/effort tree with advisor/mode leaves and usage columns; choices require clicks, no profile typing. |
 | `/command tree` | Reports the same observed granular catalog, shared quotas and scoped measured usage as structured data. |
 | `/command list` | Lists actual cached eligible pools, exact model/effort profiles and advisors. Works remotely. |
@@ -26,9 +26,11 @@ The setting is project-local and persists until changed or reset to Auto. It aff
 
 ## AGY and Master integration
 
-The installed AGY documentation exposes slash-skill expansion, rules, hooks and tools; it does not document a custom native TUI menu registration API. A project-scoped `command` skill invokes the real executable window through the normal tool permission path. The native hook also recognizes an exact human `command`, `/command`, or supported explicit option and injects the fixed controller invocation once. It never treats a quoted command or tool output as a user choice.
+Version 3.3.2 replaces the previous skill/tool indirection. The project-local PreInvocation host handles the exact current human command, opens the actual scrollable window directly and terminates before inference. The skill only supplies slash discovery. No model response, injected tool call, Jev request or agent execution permission is needed. A local SDK completion marker returns the interactive TUI to idle. A journal suppresses duplicate launches. Quoted commands and tool output cannot choose a resource.
 
-Already-running sessions may not rediscover a newly installed slash skill. The literal `command list` uses the updated native hook without restarting the conversation. No stdin interception, second terminal input reader, forced permission or injected keystrokes are used. Master handles `/command` directly in its existing input loop.
+Antigravity may retain the typed command as a local history event; it is not submitted for inference. This is local host interception, not a binary-native custom slash extension. Native interactive acceptance verified hot replacement of the hook path in the same running probe session. No stdin interception, second terminal input reader, forced permission or injected keystrokes are used. Master handles `/command` directly in its existing input loop. See [local command implementation and verification](LOCAL-COMMAND.md).
+
+The table's structured `list`, `tree` and `status` outputs remain available through the controller and Master. In AGY, these inputs open the same local tree to show the cached options and current selection. Explicit option/Auto inputs apply only their exact user choice and then open that tree. Plain `/command` never changes a saved selection until Apply or Auto is clicked.
 
 ## Enforcement and evidence
 
