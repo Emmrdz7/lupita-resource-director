@@ -61,6 +61,40 @@ class ExplicitChoiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.choose('usa Astra ultra')
 
 
+class ExplicitModeCandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.requested=row('gpt-6-astra','ultra')
+        self.key=self.requested['profile']
+        self.routing={'profiles':{self.key:{**self.requested,'actions':['ask','launch']},
+                                  'default':row('gpt-6-astra','low')},
+                      'modes':{'review':[{'profile':'default'}],
+                               'meeting':[{'profile':'default'}],
+                               'build':[{'profile':self.key}]}}
+
+    def test_explicit_profile_is_offered_in_review_without_changing_mode_or_metadata(self):
+        changed=agent.include_explicit_candidate(self.routing,self.requested,'review','ask')
+        self.assertEqual(changed['modes']['review'],[{'profile':'default'},{'profile':self.key}])
+        self.assertEqual(changed['modes']['meeting'],self.routing['modes']['meeting'])
+        self.assertEqual(changed['profiles'],self.routing['profiles'])
+        self.assertEqual(self.routing['modes']['review'],[{'profile':'default'}])
+
+    def test_existing_profile_is_not_duplicated(self):
+        changed=agent.include_explicit_candidate(self.routing,self.requested,'build','launch')
+        self.assertEqual(changed['modes']['build'],[{'profile':self.key}])
+
+    def test_disabled_missing_or_changed_profile_cannot_be_activated(self):
+        for change in ({'enabled':False},{'effort':'low'},{'pool':'openai_enterprise'}):
+            profile=self.routing['profiles'][self.key]
+            saved=dict(profile);profile.update(change)
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                agent.include_explicit_candidate(self.routing,self.requested,'review','ask')
+            self.routing['profiles'][self.key]=saved
+
+    def test_unsupported_action_is_not_turned_into_authorization(self):
+        self.routing['profiles'][self.key]['actions']=['ask']
+        with self.assertRaises(ValueError):agent.include_explicit_candidate(self.routing,self.requested,'build','launch')
+
+
 class ExplicitChoiceFlowTests(unittest.TestCase):
     def setUp(self):
         from tests import test_project_agent as fixtures
@@ -73,12 +107,19 @@ class ExplicitChoiceFlowTests(unittest.TestCase):
         self.override=SimpleNamespace(read=self.original_read)
         self.f.modules['resource_override']=self.override
         self.f.modules['resource_menu']=SimpleNamespace(catalog=lambda _: {'workers':workers,'state':self.original_read('tcna')})
+        self.original_expand=lambda routing:routing
+        self.f.modules['codex_accounts'].expand_routing=self.original_expand
+        self.routing={'profiles':{v['profile']:v for v in workers},
+                      'modes':{'build':[{'profile':v['profile']} for v in workers],
+                               'review':[{'profile':'astra-low'}], 'meeting':[{'profile':'astra-low'}]}}
         self.f.modules['launcher']._check_execution_authorization=lambda *a,**kw:self.authorized.append(kw)
         original_create=self.f.packet_module.create_task_packet
         def create(project,**kwargs):
             state=self.override.read(project);self.observed.append(state)
             self.assertEqual(self.override.read('foreign')['worker'],{'kind':'auto'})
             packet=original_create(project,**kwargs)
+            expanded=self.f.modules['codex_accounts'].expand_routing(self.routing)
+            self.assertIn(state['worker']['value'],{item['profile'] for item in expanded['modes'][kwargs['mode']]})
             selected=next(v for v in workers if v['profile']==state['worker']['value'])
             packet.route['selected']=dict(selected)
             return packet
@@ -90,6 +131,7 @@ class ExplicitChoiceFlowTests(unittest.TestCase):
         self.f.instance.run('Termina esto con Astra ultra','choice-own',emit=lambda *a,**kw:None)
         self.assertEqual(self.observed[0]['worker'],{'kind':'profile','value':'astra-ultra'})
         self.assertIs(self.override.read,self.original_read)
+        self.assertIs(self.f.modules['codex_accounts'].expand_routing,self.original_expand)
         self.assertEqual(self.f.turns[0]['model'],'gpt-6-astra');self.assertEqual(self.f.turns[0]['effort'],'ultra')
         self.assertTrue(self.authorized[0]['allow_expensive'])
         for key in ('allow_yellow','allow_unknown','allow_red'):self.assertFalse(self.authorized[0][key])
@@ -101,7 +143,17 @@ class ExplicitChoiceFlowTests(unittest.TestCase):
         self.f.packet_module.create_task_packet=fail
         with self.assertRaises(RuntimeError):self.f.instance.run('Usa Astra ultra','choice-failed',emit=lambda *a,**kw:None)
         self.assertIs(self.override.read,self.original_read)
+        self.assertIs(self.f.modules['codex_accounts'].expand_routing,self.original_expand)
         self.assertEqual(self.f.turns,[])
+
+    def test_explicit_ultra_survives_readonly_review_mode_candidate_filter(self):
+        self.f.modules['router'].infer_mode=lambda _: 'review'
+        self.f.instance.run('Revisa con Astra ultra','choice-review',emit=lambda *a,**kw:None)
+        self.assertEqual(self.f.turns[0]['model'],'gpt-6-astra')
+        self.assertEqual(self.f.turns[0]['effort'],'ultra')
+        self.assertEqual(self.f.turns[0]['sandboxPolicy'],{'type':'readOnly'})
+        self.assertEqual(self.routing['modes']['review'],[{'profile':'astra-low'}])
+        self.assertIs(self.f.modules['codex_accounts'].expand_routing,self.original_expand)
 
 
 if __name__=='__main__':unittest.main()

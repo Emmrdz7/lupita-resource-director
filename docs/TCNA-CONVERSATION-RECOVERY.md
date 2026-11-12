@@ -93,3 +93,32 @@ meeting/video request was not replayed. The confirmed-idle console was reopened
 with the same native thread and history. Host: `283c39c3d0c48cbf`; installation
 receipt and rollback copies:
 `C:\LupItA-Backups\20261112-tcna-model-choice\deployment\`.
+
+## Long pasted context and explicit-model mode eligibility
+
+Two subsequent real failures were isolated before provider execution: Jev's
+12,000-character routing limit rejected a 37,490-character Slack paste, and the
+mode-specific worker list omitted Astra Ultra from review/meeting despite the
+catalog offering it. Removing the cost flag alone did not repair these paths.
+
+The conversation adapter now gives Jev a bounded, explicitly labelled routing
+view while leaving the full execution packet and request journal intact. Complete
+CSS blocks are omitted only in that view; if needed, head/middle/tail excerpts
+are labelled as incomplete. A per-request `routing-input.json` records lengths
+and hashes. The reported paste fits in 11,545 routing characters after CSS
+filtering, including the leading human instruction and trailing conversation.
+Normal redaction and packet limits remain in place.
+
+An explicit human model/effort selection is temporarily added to the current
+mode's candidates after account expansion. The operation remains in the same
+mode (including read-only meeting/review); account availability, model identity,
+supported actions and quota gates remain enforced. No configuration preference
+is persisted, no worker is substituted after Jev, and wrappers restore on error.
+
+Validation: 72 focused offline tests passed. An acceptance probe used the actual
+sealed controller, packet builder, mode filters and quota/identity checks, with
+Jev's decision and native execution mocked: the exact 37,490-character paste
+reached the receiver intact as one request, and Astra Ultra selected its exact
+profile. These probes did not call a provider, analyze the business content or
+replay the user's task. Installed host: `99706be76cf0f8b3`; receipt/rollback:
+`C:\LupItA-Backups\20261112-tcna-long-input\deployment\`.
