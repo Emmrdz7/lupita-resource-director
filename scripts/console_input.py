@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import signal
 
 
 def atomic_paste_keys(keys):
@@ -43,9 +44,25 @@ def atomic_paste_keys(keys):
 
 def windows_input():
     """Read a complete Windows burst before exposing any embedded Enter."""
-    from prompt_toolkit.input.win32 import Win32Input
+    from prompt_toolkit.input.win32 import Win32Input, ConsoleInputReader, raw_mode
     from prompt_toolkit.eventloop.win32 import wait_for_handles
+    class ClassicRawMode(raw_mode):
+        def _patch(self):
+            from ctypes import windll
+            from ctypes.wintypes import DWORD
+            # Explicitly clear inherited VT input, including after an old
+            # terminal process ended without restoring its console mode.
+            mode=self.original_mode.value & ~(0x0001|0x0002|0x0004|0x0200)
+            if not windll.kernel32.SetConsoleMode(self.handle,DWORD(mode)):
+                raise OSError('No se pudo activar la entrada nativa de Windows')
     class AtomicWindowsInput(Win32Input):
+        def __init__(self):
+            super().__init__()
+            self.console_input_reader.close()
+            self._use_virtual_terminal_input=False
+            self.console_input_reader=ConsoleInputReader(recognize_paste=False)
+        def raw_mode(self):
+            return ClassicRawMode()
         def read_keys(self):
             keys=super().read_keys()
             if not keys:return keys
@@ -163,13 +180,11 @@ class PromptSessionEditor:
                 event.app.output.bell()
 
         @bindings.add('c-c')
+        @bindings.add(Keys.SIGINT)
         def cancel(event):
             # Do not close/reopen the prompt: that carries queued Ctrl+C and
             # pasted lines into repeated prompts through toolkit typeahead.
-            event.app.key_processor.empty_queue()
-            event.current_buffer.reset()
-            self.status='Entrada cancelada · puedes escribir o pegar de nuevo'
-            event.app.invalidate()
+            self.cancel_input()
 
         @bindings.add('c-d')
         def eof(event):
@@ -180,15 +195,34 @@ class PromptSessionEditor:
 
         history_path = Path(history_path)
         history_path.parent.mkdir(parents=True, exist_ok=True)
-        if input is None and os.name=='nt':input=windows_input()
+        if input is None and os.name=='nt':
+            input=windows_input()
+            if output is None:
+                from prompt_toolkit.output.win32 import Win32Output
+                output=Win32Output(sys.stdout)
         self.session = PromptSession(
-            multiline=False, key_bindings=bindings, history=FileHistory(str(history_path)),
+            multiline=True, key_bindings=bindings, history=FileHistory(str(history_path)),
             enable_history_search=True, complete_while_typing=False,
             bottom_toolbar=lambda: self.status, input=input, output=output,
         )
 
+    def cancel_input(self):
+        app=self.session.app
+        app.key_processor.empty_queue()
+        app.current_buffer.reset()
+        self.status='Entrada vacía · escribe o pega un mensaje'
+        app.invalidate()
+
     def read(self, prompt='> '):
-        return self.session.prompt(prompt)
+        # Real Windows Ctrl+C can arrive as an OS signal, not a key event.
+        # Scope this handler to editing; execution retains its normal interrupt.
+        previous=signal.getsignal(signal.SIGINT)
+        def cancel_signal(signum,frame):
+            app=self.session.app
+            if app.loop and app.is_running:app.loop.call_soon_threadsafe(self.cancel_input)
+        signal.signal(signal.SIGINT,cancel_signal)
+        try:return self.session.prompt(prompt)
+        finally:signal.signal(signal.SIGINT,previous)
 
 
 def build_editor(history_path, *, input=None, output=None, stream=None):

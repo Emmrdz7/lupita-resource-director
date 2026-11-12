@@ -53,3 +53,22 @@ Unicode/blank lines and repeated cancellation). The user's exact 6,105-character
 attachment was replayed only into an isolated editor: identical normalized hash,
 no return before a separate Enter, zero provider calls and zero dispatches.
 Evidence: `C:\LupItA-Backups\20261112-tcna-windows-paste\`.
+
+## Native rendering and PowerShell entry point
+
+A later report showed reversed visible input and repeated cancellation. Added
+tests read the actual Windows console screen buffer rather than DummyOutput.
+They reproduced a real Ctrl+C OS signal bypassing the key binding. The editor
+now scopes SIGINT handling to input only, restoring normal cancellation for
+workers. Input/output use ConsoleInputReader and Win32Output together; native
+raw mode explicitly clears inherited VT input. Multiline layout is enabled.
+The reversal was not reproduced in isolation; the old VT path was removed.
+
+93 focused tests passed before the final inherited-mode correction; the six
+native input/render tests passed again after it. A ConPTY rendering check also
+confirmed normal character order and cursor position. No provider was called.
+Only the confirmed-idle old TCNA process tree was closed; its native thread and
+history remain unchanged. On the user's request the desktop entry is now
+`TCNA AI.lnk`, opening Windows Terminal directly with Windows PowerShell and
+`C:\AI-Control\projects\tcna\Start-Current-AI.ps1`. The old CMD entry was archived
+under `C:\LupItA-Backups\20261112-tcna-native-terminal\`.
