@@ -35,3 +35,21 @@ one explicit project and evidence directory. It verifies the existing sealed
 controller, installs hash-checked modules, backs up its launcher/config, and
 does not terminate processes, rewrite history, call providers or replay tasks.
 Only TCNA was activated. The existing desktop entry remains `TCNA AI.cmd`.
+
+## Native Windows paste correction
+
+The first recovery editor tested bracketed paste but missed unbracketed Windows
+VT input. A real terminal can deliver that paste as ordinary Enter key events,
+causing separate requests and preserving leftover input as typeahead. TCNA now
+coalesces native batches through an 80 ms input-quiet boundary before translating
+embedded newlines into one literal paste. Ctrl+C clears the current input and
+queued keystrokes inside the same prompt, avoiding repeated cancelled prompts.
+Interrupted fragments remain in the journal but cannot crowd completed turns
+out of the automatic context attachment.
+
+Validation: 91 focused tests passed, including four isolated real Windows
+console tests (unbracketed multiline paste, batches beyond 2048 input records,
+Unicode/blank lines and repeated cancellation). The user's exact 6,105-character
+attachment was replayed only into an isolated editor: identical normalized hash,
+no return before a separate Enter, zero provider calls and zero dispatches.
+Evidence: `C:\LupItA-Backups\20261112-tcna-windows-paste\`.

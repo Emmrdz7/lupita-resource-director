@@ -11,6 +11,56 @@ from pathlib import Path
 import sys
 
 
+def atomic_paste_keys(keys):
+    """Fold a native input burst into literal text, never multiple send keys.
+
+    Windows can translate paste into ordinary KEY_EVENTs, with no bracketed
+    paste delimiters. Preserve non-text controls while grouping text/newlines.
+    """
+    from prompt_toolkit.keys import Keys
+    from prompt_toolkit.key_binding.key_processor import KeyPress
+    output=[];segment=[]
+    def flush():
+        if not segment:return
+        pasted=any(key.key==Keys.BracketedPaste for key in segment)
+        text=any(not isinstance(key.key,Keys) for key in segment)
+        control=any(key.key in {Keys.ControlM,Keys.ControlJ,Keys.ControlI} for key in segment)
+        if pasted or (text and control):
+            data=normalize_paste(''.join(key.data for key in segment))
+            # VT input can split a non-BMP character into UTF-16 code units.
+            if any('\ud800'<=c<='\udfff' for c in data):
+                data=data.encode('utf-16-le','surrogatepass').decode('utf-16-le',errors='replace')
+            output.append(KeyPress(Keys.BracketedPaste,data))
+        else:output.extend(segment)
+        segment.clear()
+    for key in keys:
+        if not isinstance(key.key,Keys) or key.key in {Keys.ControlM,Keys.ControlJ,Keys.ControlI,Keys.BracketedPaste}:
+            segment.append(key)
+        else:flush();output.append(key)
+    flush()
+    return output
+
+
+def windows_input():
+    """Read a complete Windows burst before exposing any embedded Enter."""
+    from prompt_toolkit.input.win32 import Win32Input
+    from prompt_toolkit.eventloop.win32 import wait_for_handles
+    class AtomicWindowsInput(Win32Input):
+        def read_keys(self):
+            keys=super().read_keys()
+            if not keys:return keys
+            size=sum(len(key.data) for key in keys)
+            # A paste crosses the native reader's 2048-record boundaries.
+            # Wait for an input-quiet boundary, not merely one read() result.
+            while wait_for_handles([self.handle],timeout=80) is not None:
+                incoming=super().read_keys();keys.extend(incoming)
+                size+=sum(len(key.data) for key in incoming)
+                if size>2*1024*1024:
+                    raise ValueError('El pegado supera el límite de entrada de 2 MB; no se envió.')
+            return atomic_paste_keys(keys)
+    return AtomicWindowsInput()
+
+
 def normalize_paste(text: str) -> str:
     if not isinstance(text, str):
         raise TypeError('Clipboard content must be text')
@@ -114,7 +164,12 @@ class PromptSessionEditor:
 
         @bindings.add('c-c')
         def cancel(event):
-            event.app.exit(exception=KeyboardInterrupt)
+            # Do not close/reopen the prompt: that carries queued Ctrl+C and
+            # pasted lines into repeated prompts through toolkit typeahead.
+            event.app.key_processor.empty_queue()
+            event.current_buffer.reset()
+            self.status='Entrada cancelada · puedes escribir o pegar de nuevo'
+            event.app.invalidate()
 
         @bindings.add('c-d')
         def eof(event):
@@ -125,6 +180,7 @@ class PromptSessionEditor:
 
         history_path = Path(history_path)
         history_path.parent.mkdir(parents=True, exist_ok=True)
+        if input is None and os.name=='nt':input=windows_input()
         self.session = PromptSession(
             multiline=False, key_bindings=bindings, history=FileHistory(str(history_path)),
             enable_history_search=True, complete_while_typing=False,

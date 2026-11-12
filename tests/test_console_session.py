@@ -72,6 +72,16 @@ class ConsoleSessionTests(unittest.TestCase):
         self.assertIn('actual user2', text); self.assertIn('actual answer2', text)
         self.assertIn('NO AUTORIZACIÓN', text); self.assertLessEqual(len(text), 5000)
 
+    def test_interrupted_paste_fragments_do_not_replace_recent_completed_context(self):
+        rows=self.pair('good','COMPLETE_CONTEXT','COMPLETE_ANSWER')
+        for index in range(6):
+            rows += [{'project':'tcna','request_id':'part'+str(index),'event':'reserved','human_text':'PASTE_FRAGMENT'},
+                     {'project':'tcna','request_id':'part'+str(index),'event':'interrupted'}]
+        self.write_rows(rows)
+        text=session.context_references(self.history,'tcna','context',5000)
+        self.assertIn('COMPLETE_CONTEXT',text);self.assertNotIn('PASTE_FRAGMENT',text)
+        self.assertEqual(len(session.recent_history(self.history,'tcna')),7)
+
     def test_bad_json_row_is_skipped_without_rewriting_history(self):
         self.write_rows(self.pair('good', 'hello', 'world'))
         with self.history.open('a', encoding='utf-8') as handle:handle.write('{broken\n')

@@ -69,6 +69,15 @@ class ToolkitInputTests(unittest.IsolatedAsyncioTestCase):
         self.pipe.send_text('\r')
         self.assertEqual(await asyncio.wait_for(task, 2), 'primero\nsegundo')
 
+    async def test_repeated_cancel_stays_in_one_prompt_and_accepts_fresh_input(self):
+        task=await self.prompt()
+        self.pipe.send_text('discard me'+('\x03'*80))
+        await asyncio.sleep(.08)
+        self.assertFalse(task.done())
+        self.assertEqual(self.editor.session.default_buffer.text,'')
+        self.pipe.send_text('nuevo\r')
+        self.assertEqual(await asyncio.wait_for(task,2),'nuevo')
+
     async def test_ctrl_v_reads_clipboard_only_on_explicit_key_and_inserts_atomically(self):
         with patch.object(ui, 'clipboard_text', return_value='bloque uno\r\n\r\nbloque dos') as clipboard:
             task = await self.prompt(); clipboard.assert_not_called()

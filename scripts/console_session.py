@@ -194,7 +194,8 @@ def context_references(history_path, project, query, charbudget=5000, *, exclude
     """Reserve half for the last three pairs, half for relevant older pairs."""
     if type(charbudget) is not int or not 512 <= charbudget <= 24000:
         raise ValueError('Context reference budget must be 512–24000 characters')
-    records = [r for r in _pairs(history_path, project) if r['request_id'] != exclude_request_id]
+    records = [r for r in _pairs(history_path, project) if r['request_id'] != exclude_request_id
+               and r.get('event')=='returned' and r.get('final_text')]
     recent = records[-3:]
     older = _rank(records[:-3], query)[:3]
     budget = charbudget - len(REFERENCE_HEADER)
