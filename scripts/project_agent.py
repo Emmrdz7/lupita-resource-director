@@ -18,6 +18,30 @@ from codex_conversation import Client, Conversation, UnknownTurn
 import console_session
 
 
+def explicit_resource_choice(text,workers):
+    """Resolve a human model/effort request against the actual local catalog."""
+    prose=text.split('\n\n',1)[0]
+    prose=re.sub(r'```[\s\S]*?(?:```|$)|"[^"\n]*"|\'[^\'\n]*\'', '',prose)
+    prose=' '.join(line for line in prose.splitlines() if not line.lstrip().startswith('>')
+                   and not re.match(r'^\s*[\w .-]{1,40}:\s',line))
+    match=re.search(r'\b(?:con|with|usa|use|utiliza|using)\s+(?:el\s+modelo\s+|modelo\s+)?'
+                    r'(?P<model>gpt-\d+(?:\.\d+)?-(?:astra|sol|terra|luna)|astra|sol|terra|luna)'
+                    r'(?:\s+(?P<version>\d+(?:\.\d+)?))?\s+'
+                    r'(?P<effort>very\s+high|muy\s+alto|ultra|xhigh|max|high|medium|low|bajo|medio|alto)\b',prose,re.I)
+    if not match:return None
+    model=match['model'].lower();effort=match['effort'].lower()
+    effort={'very high':'xhigh','muy alto':'xhigh','bajo':'low','medio':'medium','alto':'high'}.get(effort,effort)
+    choices=[row for row in workers if row.get('agent')=='codex' and row.get('pool')=='openai_personal'
+             and row.get('enabled',True) is not False and row.get('eligible',True) is not False
+             and row.get('effort')==effort and (row.get('model')==model if model.startswith('gpt-') else row.get('model','').endswith('-'+model))]
+    if match['version']:choices=[row for row in choices if row['model'].startswith('gpt-'+match['version']+'-')]
+    if not choices:raise ValueError('El modelo y esfuerzo pedidos no están disponibles: '+model+' '+effort+'; no se sustituyó por otro')
+    def version(row):
+        found=re.match(r'gpt-(\d+)(?:\.(\d+))?-',row['model'])
+        return tuple(int(part or 0) for part in found.groups()) if found else (0,0)
+    return max(choices,key=version)
+
+
 def server_command(runtime, account_home):
     """Local agent tools and search; no inherited cross-project MCP/plugins."""
     command=[str(runtime),'app-server','--listen','stdio://']
@@ -146,17 +170,31 @@ class ProjectAgent:
                     result['actual_chars']=len(result['context']);return result
                 packet_module.build_context=with_history
                 if original_guardrails:packet_module._mode_guardrails=conversation_guardrails
+                overrides=None;original_override=None;requested=None
                 try:
+                    # A direct human choice is a per-turn Jev constraint, not
+                    # a persistent preference and not a post-decision swap.
+                    if re.search(r'\b(?:astra|sol|terra|luna)\b',text,re.I):
+                        requested=explicit_resource_choice(text,self.module('resource_menu').catalog(self.project)['workers'])
+                    if requested:
+                        overrides=self.module('resource_override');original_override=overrides.read
+                        current=original_override(self.project)
+                        choice={**current,'worker':{'kind':'profile','value':requested['profile']},
+                                'origin':'explicit_current_human_request','revision':identity}
+                        overrides.read=lambda project:choice if project==self.project else original_override(project)
                     packet=packet_module.create_task_packet(self.project,mode=mode,action=action,task=text,
                         request_id=identity,approval_mode=self.module('policy').infer_approval_mode(text))
                 finally:
                     packet_module.build_context=original
                     if original_guardrails:packet_module._mode_guardrails=original_guardrails
+                    if overrides and original_override:overrides.read=original_override
                 selected=packet.route['selected']
+                if requested and selected.get('profile')!=requested['profile']:
+                    raise ValueError('No se respetó el modelo solicitado; no se inició otro modelo')
                 if selected.get('agent')!='codex' or selected.get('pool')!='openai_personal':
                     raise ValueError('The operational conversation requires the verified Personal Codex pool')
                 self.module('launcher')._check_execution_authorization(packet,allow_yellow=False,
-                    allow_unknown=False,allow_red=False,allow_expensive=False,managed=True)
+                    allow_unknown=False,allow_red=False,allow_expensive=True,managed=True)
                 if bridge_pending:
                     packet.advice={'status':'skipped','reason':'previous_advisor_pending_no_resend','effect':'not_sent'}
                 else:self.module('director_advice').prepare_advice(packet)

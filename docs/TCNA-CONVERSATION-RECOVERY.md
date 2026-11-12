@@ -72,3 +72,24 @@ history remain unchanged. On the user's request the desktop entry is now
 `TCNA AI.lnk`, opening Windows Terminal directly with Windows PowerShell and
 `C:\AI-Control\projects\tcna\Start-Current-AI.ps1`. The old CMD entry was archived
 under `C:\LupItA-Backups\20261112-tcna-native-terminal\`.
+
+## Explicit model choice and cost authorization
+
+TCNA's conversation runner no longer requires an additional `AllowExpensive`
+flag. The user authorized the configured pool; Jev's automatic cost ranking and
+the existing account, quota and execution checks remain in place.
+
+A direct request such as `analízalo con Astra ultra` resolves against the actual
+eligible Personal Codex catalog and constrains Jev to that exact profile for
+this turn. It does not silently select Astra low, replace Jev's decision after
+selection, or change the persistent `/command` preference. An unavailable exact
+combination fails explicitly. Quoted material and recognized transcript lines
+are excluded from this small explicit-choice parser.
+
+59 focused offline tests passed, including ten new choice/authorization tests.
+The installed catalog resolved the reported request to
+`cert-codex-gpt-6-astra-ultra--personal`. No paid model was invoked and the
+meeting/video request was not replayed. The confirmed-idle console was reopened
+with the same native thread and history. Host: `283c39c3d0c48cbf`; installation
+receipt and rollback copies:
+`C:\LupItA-Backups\20261112-tcna-model-choice\deployment\`.
