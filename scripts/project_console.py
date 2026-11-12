@@ -359,19 +359,66 @@ def main(argv=None):
     folder = scope / 'runtime/recovery-console'
     with console_lock(folder):
         print('LupItA ' + descriptor['id'].upper() + ' · listo', flush=True)
-        print('Pega el bloque completo y pulsa Enter para enviarlo. Alt+Enter: salto. /help',flush=True)
+        print('Pregunta, conversa o pide una tarea. Enter: enviar · Alt+Enter: salto · /help',flush=True)
         editor = build_editor(folder / 'input-history')
         verbose = False
+        agent = None
+        operating = Path(descriptor['config_dir'])/'console.json'
+        conversational=operating.exists() and json.loads(operating.read_text(encoding='utf-8')).get('backend')=='conversation'
+        if conversational:
+            from project_agent import ProjectAgent
+            import console_session
+            agent=ProjectAgent(descriptor,scope,release,module,read_context)
+        def local_approval(event):
+            method=event.get('method','');params=event.get('params') or {}
+            if not sys.stdin.isatty():
+                if method=='item/permissions/requestApproval':return {'permissions':{},'scope':'turn'}
+                if method=='item/tool/requestUserInput':return {'answers':{}}
+                return {'decision':'decline'}
+            if method=='item/tool/requestUserInput':
+                answers={}
+                for question in params.get('questions',[]):
+                    print(question.get('question','Falta información.'))
+                    choices=question.get('options') or []
+                    for index,option in enumerate(choices,1):print(str(index)+'. '+option['label'])
+                    value=read_message(editor,'Respuesta> ').strip()
+                    if value.isdigit() and 1<=int(value)<=len(choices):value=choices[int(value)-1]['label']
+                    answers[question['id']]={'answers':[value]}
+                return {'answers':answers}
+            print('\nPermiso necesario: '+str(params.get('reason') or params.get('command') or method)[:1600])
+            if method=='item/permissions/requestApproval':print(json.dumps(params.get('permissions'),ensure_ascii=False))
+            choice=read_message(editor,'¿Permitir esta acción? [s/N] ').strip().casefold()
+            accepted=choice in {'s','sí','si','y','yes'}
+            if method=='item/permissions/requestApproval':return {'permissions':params.get('permissions',{}) if accepted else {},'scope':'turn'}
+            return {'decision':'accept' if accepted else 'decline'}
         while True:
             try:text = read_message(editor, '\n' + descriptor['id'].upper() + '> ')
-            except EOFError:return 0
+            except EOFError:
+                if agent:agent.close()
+                return 0
             except KeyboardInterrupt:
                 print('Entrada cancelada.');continue
             if not text.strip():continue
             local=text.strip()
-            if local in {'/quit', '/exit'}:return 0
+            if local in {'/quit', '/exit'}:
+                if agent:agent.close()
+                return 0
             if local == '/help':
-                print('Enter: enviar el bloque. Alt+Enter: salto. Ctrl+C: cancelar.\n/command: modelos. /usage: pool. /logs: último diagnóstico. /verbose on|off: detalle técnico. /context: contexto. /quit: salir.')
+                print('Conversación y ejecución con contexto del proyecto. Enter: enviar. Alt+Enter: salto. Ctrl+C: cancelar.\n/command: modelos. /usage: pool. /status: actividad. /history [búsqueda]: historial.\n/meeting on|off: modo reunión. /logs: diagnóstico. /verbose on|off: detalle. /context: memoria. /quit: salir.')
+                continue
+            if local.startswith('/meeting ') and agent:
+                value=local.partition(' ')[2]
+                if value not in {'on','off'}:print('Usa /meeting on o /meeting off.');continue
+                console_session.set_mode(scope/'runtime',descriptor['id'],'start' if value=='on' else 'end')
+                print('Modo reunión: respuestas y contexto, sin ejecutar el transcript.' if value=='on' else 'Modo trabajo.');continue
+            if local=='/status' and agent:
+                print(json.dumps(console_session.status(folder/'history.jsonl',descriptor['id']),ensure_ascii=False,indent=2));continue
+            if (local=='/history' or local.startswith('/history ')) and agent:
+                query=local.partition(' ')[2]
+                if query:print(console_session.search_history(folder/'history.jsonl',descriptor['id'],query,charbudget=7000))
+                else:
+                    for row in console_session.recent_history(folder/'history.jsonl',descriptor['id'],limit=8):
+                        print(json.dumps(row,ensure_ascii=False))
                 continue
             if local == '/usage':
                 cached_panel(descriptor, release);continue
@@ -390,7 +437,14 @@ def main(argv=None):
                 continue
             if '\n' not in local and local.startswith('/'):
                 print('Comando local desconocido. Usa /help; no se envió al modelo.');continue
-            submit(descriptor, scope, release, text,verbose=verbose)
+            if agent:
+                control=module(release,'meeting_policy').meeting_control(text)
+                if control:console_session.set_mode(scope/'runtime',descriptor['id'],control)
+                print('Trabajando…',flush=True)
+                try:agent.run(text,uuid.uuid4().hex,approval=local_approval)
+                except KeyboardInterrupt:print('\nInterrumpido. No se repetirá automáticamente.')
+                except Exception as error:print('No se completó: '+str(error)[:240]+'. Consulta /logs.')
+            else:submit(descriptor, scope, release, text,verbose=verbose)
 
 
 if __name__ == '__main__':

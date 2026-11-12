@@ -58,10 +58,13 @@ def install(control,evidence):
     editor_data=(ROOT/'scripts/console_input.py').read_bytes()
     digest=hashlib.sha256(host_data).hexdigest()
     editor_digest=hashlib.sha256(editor_data).hexdigest()
-    identity=hashlib.sha256(host_data+editor_data).hexdigest()
+    extra={name:(ROOT/'scripts'/name).read_bytes() for name in
+           ('project_agent.py','codex_conversation.py','console_session.py')}
+    identity=hashlib.sha256(host_data+editor_data+b''.join(extra.values())).hexdigest()
     host=control/'project-console'/identity[:16]/script.name
     atomic(host,host_data)
     atomic(host.with_name('console_input.py'),editor_data)
+    for name,data in extra.items():atomic(host.with_name(name),data)
     # Shared script loads only sealed release code plus its own project scope.
     helper=ROOT/'templates/project-cli-kit/native_command_hook.py'
     atomic(host.with_name('native_command_hook.py'),helper.read_bytes())
