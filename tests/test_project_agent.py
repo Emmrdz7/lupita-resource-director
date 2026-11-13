@@ -337,6 +337,9 @@ class ControlledAgyTurns(OperationalPolicyTests):
         self.assertEqual(self.turns[0]['model'],'gemini-fixture-low')
         self.assertIn('Review the synthetic fixture',self.turns[0]['input'][0]['text'])
         self.assertEqual(result['selected']['agent'],'agy')
+        self.assertEqual(result['agent'],'agy')
+        saved=json.loads((Path(result['result_dir'])/'result.json').read_text(encoding='utf-8'))
+        self.assertEqual(saved['agent'],'agy')
         rows=[json.loads(line) for line in (self.instance.folder/'history.jsonl').read_text().splitlines()]
         self.assertEqual([row['event'] for row in rows],['reserved','started','returned'])
         self.assertEqual(self.outcomes[0][0],('decision-own',))

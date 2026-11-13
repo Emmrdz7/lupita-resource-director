@@ -2,7 +2,7 @@
   "schema": 1,
   "release": "project-cli-capabilities-3.5.0",
   "artifact": "project-cli-capabilities-3.5.0.zip",
-  "artifact_sha256": "7fa042a4401127a5d8bf84508fb3e968108c3e78b46595d1316dc53a00ea17c6",
+  "artifact_sha256": "3743142c3c32eef49ad65785ae2045018940d0ed34aed462a8ce70fc667e92e3",
   "targets": [
     "rpminc",
     "personal",
@@ -82,7 +82,7 @@
     },
     {
       "path": "console/project_agent.py",
-      "sha256": "336fd4827254cb6776133eb72e7e034aaad10253e9f6e2f40143a9b190a5a894"
+      "sha256": "e206ee763ad1e0882bf158e287a0c2404e454f4370f1d69d70e04c943e086be4"
     },
     {
       "path": "console/project_console.py",
@@ -90,7 +90,7 @@
     },
     {
       "path": "kit-manifest.json",
-      "sha256": "21e2c4610562e0a52ccc0d464505f6979fdfc4cbd7a7628be99f4aa615e80ca0"
+      "sha256": "ad14034e212dd1422109496ca6f12679daed40da10f41f6315fba336fe005800"
     },
     {
       "path": "memory_initialize.py",

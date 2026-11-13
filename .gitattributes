@@ -14,6 +14,7 @@
 /scripts/console_input.py -text
 /scripts/project_agent.py -text
 /scripts/codex_conversation.py -text
+/scripts/agy_conversation.py -text
 /scripts/console_session.py -text
 /scripts/guarded_tools.py -text
 /scripts/guarded_command.py -text

@@ -313,7 +313,7 @@
     },
     {
       "path": "console/project_agent.py",
-      "sha256": "336fd4827254cb6776133eb72e7e034aaad10253e9f6e2f40143a9b190a5a894"
+      "sha256": "e206ee763ad1e0882bf158e287a0c2404e454f4370f1d69d70e04c943e086be4"
     },
     {
       "path": "console/project_console.py",

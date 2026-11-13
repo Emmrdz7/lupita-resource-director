@@ -498,7 +498,7 @@ class ProjectAgent:
                     state='response_received_unverified' if code==0 else 'uncertain',
                     reason='' if code==0 else 'turn_not_completed',root=guard_root)
                 payload={'packet_id':packet.packet_id,'request_id':identity,'project':self.project,
-                    'agent':'codex','exit_code':code,'state':result_state,'mode':mode,
+                    'agent':selected['agent'],'exit_code':code,'state':result_state,'mode':mode,
                     'thread_id':outcome['thread_id'],'turn_id':outcome['turn_id'],'final_text':outcome.get('final_text',''),
                     'selected':selected,'result_dir':str(Path(self.descriptor['control_root_ref'])/'results'/self.project/packet.packet_id),
                     'verification':{'status':'not_independently_verified'},'usage':usage}
