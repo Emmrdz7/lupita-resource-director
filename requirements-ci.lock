@@ -10,3 +10,5 @@ python-multipart==0.0.32
 uvicorn==0.54.0
 httpx==0.28.1
 jsonschema==4.26.0
+prompt-toolkit==3.0.52
+wcwidth==0.9.4

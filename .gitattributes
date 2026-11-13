@@ -18,4 +18,7 @@
 /scripts/guarded_command.py -text
 /scripts/guarded_worker.py -text
 /scripts/local_supervisor.py -text
+# These shared selectors are byte-identical to their preserved kit/profile copies.
+/src/work_control/resource_menu.py -text
+/src/work_control/resource_override.py -text
 *.zip binary
