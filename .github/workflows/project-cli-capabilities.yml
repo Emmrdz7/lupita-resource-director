@@ -11,7 +11,13 @@ on:
       - "tests/test_project_cli_v3.py"
       - "tests/test_jev_release.py"
       - "releases/jev-director-2.0.0/**"
-      - "releases/project-cli-capabilities-3.3.1/**"
+      - "releases/project-cli-capabilities-3.4.0/**"
+      - "scripts/*prevention*.py"
+      - "scripts/guarded_*.py"
+      - "scripts/*console*.py"
+      - "scripts/project_agent.py"
+      - "scripts/local_supervisor.py"
+      - "tests/test_prevention_release.py"
       - "src/bridges/web_chat/**"
       - "tests/test_devtools_*.py"
       - "tests/test_project_native_bridge_receipts.py"
@@ -26,17 +32,18 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run package and compatibility tests
-        run: python -m unittest tests.test_project_cli_v3 tests.test_jev_release
+        run: python -m unittest tests.test_project_cli_v3 tests.test_jev_release tests.test_project_release_packaging tests.test_prevention_release
       - name: Rebuild sealed source and artifact
         shell: pwsh
         run: |
+          python scripts/sync_console_template.py
           python templates/project-cli-kit/build_kit_manifest.py
           python scripts/build_project_cli_release.py
-          git diff --exit-code -- templates/project-cli-kit/kit-manifest.json releases/project-cli-capabilities-3.3.1
+          git diff --exit-code -- templates/project-cli-kit/console templates/project-cli-kit/kit-manifest.json releases/project-cli-capabilities-3.4.0
       - uses: actions/upload-artifact@v4
         with:
-          name: project-cli-capabilities-3.3.1
-          path: releases/project-cli-capabilities-3.3.1/
+          name: project-cli-capabilities-3.4.0
+          path: releases/project-cli-capabilities-3.4.0/
 
   target-contracts:
     runs-on: windows-latest

@@ -218,7 +218,7 @@ def _native_sandbox_preflight_spec(packet: TaskPacket, action: str, *, managed: 
         raise ConfigError("AI execution is disabled; native sandbox was not probed")
     spec = build_command_spec(packet, action=action)
     backend = _windows_sandbox_backend()
-    runtime = spec.command[0]
+    runtime = _codex_native_runtime()
     receipt = preflight_codex_sandbox(Path(spec.cwd), runtime=runtime, native_backend=backend)
     (Path(spec.result_dir) / "native-sandbox-preflight.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
@@ -269,61 +269,11 @@ def build_command_spec(packet: TaskPacket, *, action: str) -> CommandSpec:
                     or selected.get("account_binding_email") != identity.get("account_email", identity.get("email"))):
                 raise ConfigError("Task packet does not match its bound Codex account pool")
             env["CODEX_HOME"] = account["home"]
-        reasoning_override = f'model_reasoning_effort="{effort}"'
-        if action_name == "ask" or headless_worker:
-            final_output_path = result_dir / "final.txt"
-            sandbox_mode = "read-only" if action_name == "ask" else "workspace-write"
-            command = [
-                "codex",
-                "exec",
-                "--ignore-user-config",
-                "--ignore-rules",
-                "-C",
-                str(root),
-                "-m",
-                model,
-                "-c",
-                reasoning_override,
-                "-c",
-                'approval_policy="never"',
-                "-s",
-                sandbox_mode,
-                "--skip-git-repo-check",
-                "--ephemeral",
-                "--json",
-                "--color",
-                "never",
-                "-o",
-                str(final_output_path),
-            ]
-            if os.name == "nt":
-                backend = _windows_sandbox_backend()
-                command[0] = _codex_native_runtime()
-                command += ["-c", f'windows.sandbox="{backend}"']
-            for feature in ("apps", "plugins", "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks", "multi_agent", "multi_agent_v2", "skill_mcp_dependency_install"):
-                command += ["--disable", feature]
-            command += ["-c", 'web_search="disabled"']
-            if packet.mode == "meeting":
-                command += ["--output-schema", str(_schema_path("meeting-response.json"))]
-            command += ["-"]
-            stdin_text = packet.text
-        else:
-            command = [
-                "codex",
-                "-C",
-                str(root),
-                "-m",
-                model,
-                "-c",
-                reasoning_override,
-                "-s",
-                "workspace-write",
-                "-a",
-                "on-request",
-                "--no-alt-screen",
-                _local_packet_prompt(packet),
-            ]
-            interactive = True
+        from .guarded_launch import prepare_worker
+        command, final_path = prepare_worker(packet, action=action_name, result_dir=result_dir, settings=load_launch())
+        final_output_path = Path(final_path)
+        stdin_text = packet.text
+        interactive = False
 
     elif agent == "agy":
         execution_mode = str(selected.get("execution_mode") or "plan")
@@ -412,8 +362,6 @@ def build_command_spec(packet: TaskPacket, *, action: str) -> CommandSpec:
     else:
         raise ConfigError(f"Unsupported route agent: {agent}")
 
-    if agent == "codex" and accounts_configured():
-        command += ["-c", 'cli_auth_credentials_store="file"', "-c", 'forced_login_method="chatgpt"']
     display = _display_command(command, packet_path=packet.local_packet_path)
     spec = CommandSpec(
         agent=agent,
@@ -684,6 +632,10 @@ def _normalize_meeting_response(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+from .execution_guard import guarded_execution
+
+
+@guarded_execution
 def execute_packet(
     packet: TaskPacket, *, action: str, allow_yellow: bool = False,
     allow_unknown: bool = False, allow_red: bool = False,
@@ -692,6 +644,10 @@ def execute_packet(
     meeting_source: str = "pasted transcript", managed: bool = False,
     execution_budget=None,
 ) -> LaunchResult:
+    from .execution_guard import require_dispatch, claim_operation, finish_operation, packet_workflow, require_controlled_route
+    workflow_id = packet_workflow(packet)
+    require_dispatch(packet.project, workflow_id, selected=packet.route["selected"], operation_id=packet.packet_id)
+    require_controlled_route(packet.route["selected"])
     preflight_started = time.monotonic()
     preflight_spec = _native_sandbox_preflight_spec(packet, action, managed=managed)
     packet.phase_times["sandbox_seconds"] = round(time.monotonic()-preflight_started, 3)
@@ -740,6 +696,7 @@ def execute_packet(
         selected=dict(packet.route.get("selected", {})), timeout_seconds=timeout, config=load_resource_config())
     packet.route["selected"]["resource_reservation_id"] = reservation["reservation_id"]
     try:
+        claim_operation(packet.project, workflow_id, packet.packet_id, selected=packet.route["selected"])
         task_store.begin(packet)
     except BaseException:
         release_reservation(packet_id=packet.packet_id, project=packet.project,
@@ -775,6 +732,9 @@ def execute_packet(
         worker_seconds = time.monotonic()-worker_started
         exit_code = int(completed.returncode)
         stdout, stderr = completed.stdout or "", completed.stderr or ""
+        if spec.agent == "agy" and exit_code:
+            from .provider_health import observe_agy_failure
+            observe_agy_failure(packet.route["selected"], exit_code, stdout, stderr, packet.packet_id)
         final_text = _read_final_text(spec, stdout)
         if not spec.final_output_path:
             final_text = _final_assistant_text(spec.agent, stdout)
@@ -875,6 +835,10 @@ def execute_packet(
                 reservation_id=reservation["reservation_id"], reason=state.lower())
         except Exception as accounting_error:
             task_store.event(packet.packet_id, "RESERVATION_RELEASE_FAILED", error=type(accounting_error).__name__)
+        finish_operation(packet.project, workflow_id, packet.packet_id,
+            state="uncertain" if state == "UNKNOWN_EFFECT" else "failed" if state == "FAILED" else "verified" if state == "VERIFIED" else "response_received_unverified",
+            reason="worker_result_uncertain" if state == "UNKNOWN_EFFECT" else "worker_failed" if state == "FAILED" else "",
+            evidence_ref=str(Path(spec.result_dir) / "result.json") if state == "VERIFIED" else None)
         task_store.finish(packet.packet_id, state=state, exit_code=exit_code,
             final_text=final_text, verification=receipt, result_path=spec.result_dir,error=error)
     outbox_result = None

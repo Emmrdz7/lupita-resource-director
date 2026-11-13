@@ -43,7 +43,7 @@ if __name__ == '__main__':
     raise SystemExit(main())
 '''
 
-LAUNCHER = r'''"""Start this new project's own AGY session; never borrow a saved conversation."""
+LAUNCHER = r'''"""Start the sealed guarded console; never fall back to a native AGY gateway."""
 from pathlib import Path
 import os
 import sys
@@ -60,25 +60,18 @@ def main():
         raise RuntimeError('Private project root does not exist')
     os.environ['AI_CONTROL_ROOT'] = descriptor['control_root_ref']
     os.environ['AI_CONTROL_PROJECT_CONFIG_DIR'] = descriptor['config_dir']
-    os.environ['AI_CONTROL_FRONT_DOOR'] = '1'
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
-    runtime = release / 'chat/session-runtime'
-    sys.path.insert(0, str(runtime))
-    import remote_registry
-    import session_launcher
-    remote_registry.PROJECTS = frozenset({descriptor['id']})
-    session_launcher.ROOTS = {descriptor['id']: root}
-    private = Path(descriptor['integration_contract']['session_registry_root'])
-    allowed = {Path(descriptor['control_root_ref']) / 'projects' / descriptor['id']}
-    if descriptor['id'] == 'rpminc':
-        allowed.add(Path(descriptor['control_root_ref']))
-    if private not in allowed:
-        raise RuntimeError('Private session registry binding is invalid')
-    # The first session has no local registry. Subsequent starts can resume only
-    # this private registry; session_launcher verifies conversation/root identity.
+    console = release / 'console'
+    if any(not (console / name).is_file() for name in ('guarded_tools.py', 'guarded_command.py', 'guarded_worker.py')):
+        raise RuntimeError('Protected console payload is incomplete; no native fallback is permitted')
+    sys.path.insert(0, str(console))
+    import project_console
+    import console_session
+    project_console.IDS = frozenset({descriptor['id']})
+    console_session.PROJECTS = frozenset({descriptor['id']})
     sys.argv = [str(release / 'project_launcher.py'), '--project', descriptor['id'],
-                '--control-root', str(private)] + sys.argv[1:]
-    return session_launcher.main()
+                '--control', descriptor['control_root_ref']] + sys.argv[1:]
+    return project_console.main()
 
 if __name__ == '__main__':
     raise SystemExit(main())

@@ -6,4 +6,5 @@
 /releases/jev-director-2.0.0/** -text
 /releases/project-cli-capabilities-3.0.0/** -text
 /releases/project-cli-capabilities-3.1.0/** -text
+/releases/project-cli-capabilities-3.4.0/** -text
 *.zip binary

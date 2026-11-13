@@ -62,6 +62,9 @@ class ProvisioningTimeTests(unittest.TestCase):
             "acceptance", "bridge_director", "director_advice", "task_metrics", "obsidian_bridge")]
         required += ["project_director_hook.py", "chat/session-runtime/session_launcher.py",
                      "chat/session-runtime/remote_registry.py"]
+        required += ["console/" + name + ".py" for name in (
+            "project_console", "console_input", "project_agent", "codex_conversation", "console_session",
+            "guarded_tools", "guarded_command", "guarded_worker")]
         entries = []
         for relative in required:
             target = self.kit / relative

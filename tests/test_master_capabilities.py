@@ -49,24 +49,26 @@ class MasterCapabilitiesTests(unittest.TestCase):
     def overrides(self, spec: launcher.CommandSpec) -> list[str]:
         return [spec.command[index + 1] for index, arg in enumerate(spec.command) if arg == "-c"]
 
+    def descriptor(self, spec):
+        return json.loads(Path(spec.command[spec.command.index('--job') + 1]).read_text(encoding='utf-8'))
+
     def test_full_alone_does_not_enable_network(self) -> None:
         spec = launcher.build_command_spec(self.packet, action="launch")
-        self.assertIn("sandbox_workspace_write.network_access=false", self.overrides(spec))
+        self.assertFalse(self.descriptor(spec)['sandbox_policy']['networkAccess'])
         self.assertFalse(spec.capabilities["network"]["enabled"])
         self.assertEqual(spec.capabilities["network"]["verification"], "not_verified")
 
     def test_explicit_network_setting_preserves_sandbox_and_approval_boundary(self) -> None:
         self.settings["master_codex_network_access"] = True
         spec = launcher.build_command_spec(self.packet, action="launch")
-        self.assertIn("sandbox_workspace_write.network_access=true", self.overrides(spec))
-        self.assertIn('approval_policy="never"', self.overrides(spec))
-        self.assertIn("allow_login_shell=false", self.overrides(spec))
-        self.assertEqual(spec.command[spec.command.index("-s") + 1], "workspace-write")
-        self.assertIn("--ignore-user-config", spec.command)
+        self.assertTrue(self.descriptor(spec)['sandbox_policy']['networkAccess'])
+        self.assertEqual(self.descriptor(spec)['sandbox_policy']['type'], 'workspaceWrite')
+        self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
+        self.assertFalse(spec.interactive)
         self.assertNotIn("danger-full-access", spec.command)
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", spec.command)
         if os.name == "nt":
-            self.assertIn('windows.sandbox="unelevated"', self.overrides(spec))
+            self.assertEqual(spec.capabilities['windows_sandbox'], 'unelevated')
         metadata = json.loads((Path(spec.result_dir) / "command.json").read_text(encoding="utf-8"))
         self.assertEqual(metadata["capabilities"], spec.capabilities)
         self.assertEqual(spec.capabilities["network"]["readiness"], "configured")
@@ -77,7 +79,7 @@ class MasterCapabilitiesTests(unittest.TestCase):
     def test_read_only_ask_does_not_gain_launch_network_or_temporary_writes(self) -> None:
         self.settings["master_codex_network_access"] = True
         spec = launcher.build_command_spec(self.packet, action="ask")
-        self.assertEqual(spec.command[spec.command.index("-s") + 1], "read-only")
+        self.assertEqual(self.descriptor(spec)['sandbox_policy'], {'type': 'readOnly'})
         self.assertTrue(spec.capabilities["network"]["configured"])
         self.assertFalse(spec.capabilities["network"]["enabled"])
         self.assertEqual(spec.capabilities["network"]["readiness"], "read_only")
@@ -188,14 +190,14 @@ class MasterCapabilitiesTests(unittest.TestCase):
         with self.assertRaises(launcher.ConfigError):
             launcher._master_https_transport_hint(self.workspace, self.settings)
 
-    def test_interactive_master_keeps_interactive_approval(self) -> None:
+    def test_launch_cannot_restore_unguarded_native_tools_by_disabling_headless_flag(self) -> None:
         self.settings["master_codex_network_access"] = True
         with patch.dict(os.environ, {"AI_CONTROL_HEADLESS_WORKER": "0"}):
             spec = launcher.build_command_spec(self.packet, action="launch")
-        self.assertTrue(spec.interactive)
-        self.assertEqual(spec.command[spec.command.index("-a") + 1], "on-request")
-        self.assertIn("sandbox_workspace_write.network_access=true", self.overrides(spec))
-        self.assertIn("Master worker capabilities", spec.command[-1])
+        self.assertFalse(spec.interactive)
+        self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
+        self.assertTrue(self.descriptor(spec)['sandbox_policy']['networkAccess'])
+        self.assertIn("Master worker capabilities", spec.stdin_text)
 
     def test_network_configuration_requires_actual_boolean(self) -> None:
         for value in ("true", 1, None):

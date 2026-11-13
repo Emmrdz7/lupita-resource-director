@@ -1327,6 +1327,9 @@ def balance_candidates(
         record = usage.get("pools", {}).get(pool, {})
         record = record if isinstance(record, dict) else {}
         rejection_reasons: list[str] = []
+        from .conversation_intent import specialization_matches
+        if not specialization_matches(item, str(item.get("task_text") or "")):
+            rejection_reasons.append("specialized persona does not match task domain")
         if not item.get("enabled"):
             rejection_reasons.append("profile disabled")
         if not item.get("action_supported"):

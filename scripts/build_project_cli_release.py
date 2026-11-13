@@ -9,7 +9,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = REPO / "templates" / "project-cli-kit"
-VERSION = "3.3.2"
+VERSION = "3.4.0"
 NAME = "project-cli-capabilities-" + VERSION
 OUTPUT = REPO / "releases" / NAME
 ROOT_FILES = (
@@ -18,7 +18,7 @@ ROOT_FILES = (
     "memory_initialize.py", "project_director_hook.py", "research_templates.py", "command_templates.py",
     "runtime_templates.py", "build_kit_manifest.py", "statusline_dispatcher.py", "project-cli-template.pyproj",
 )
-FOLDERS = ("src/work_control", "chat/session-runtime", "statusline")
+FOLDERS = ("src/work_control", "chat/session-runtime", "statusline", "console")
 
 
 def digest(path: Path) -> str:
@@ -58,7 +58,8 @@ def build() -> dict:
               "targets": ["rpminc", "personal", "station", "tcna", "smurfit", "new-project"],
               "excluded_targets": ["TRR"], "context_payloads": [],
               "capabilities": ["shared-resource-pool", "bridge", "jev-director",
-                               "programmatic-shadow", "layer-telemetry", "obsidian-context"],
+                               "programmatic-shadow", "layer-telemetry", "obsidian-context",
+                               "guarded-conversation", "persistent-provider-holds"],
               "files": manifest_rows}
     (OUTPUT / "manifest.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

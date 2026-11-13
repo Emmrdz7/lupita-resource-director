@@ -365,6 +365,8 @@ def select_route(
         pass
     else:
         routing, usage, vendor_pools = vendor_routing, vendor_usage, vendor_catalog
+    from .provider_health import apply_cooldowns
+    routing = apply_cooldowns(routing)
     modes = routing.get("modes", {})
     profiles = routing.get("profiles", {})
 

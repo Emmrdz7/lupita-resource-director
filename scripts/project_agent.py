@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import tomllib
 import uuid
@@ -91,7 +92,7 @@ def include_explicit_candidate(routing,requested,mode,action):
     return result
 
 
-def server_command(runtime, account_home):
+def server_command(runtime, account_home, guard_context=None):
     """Local agent tools and search; no inherited cross-project MCP/plugins."""
     command=[str(runtime),'app-server','--listen','stdio://']
     config=Path(account_home)/'config.toml'
@@ -105,6 +106,22 @@ def server_command(runtime, account_home):
                       'features.browser_use':'false','features.browser_use_external':'false',
                       'features.computer_use':'false','features.in_app_browser':'false',
                       'features.multi_agent':'false'}.items():command+=['-c',key+'='+value]
+    if guard_context is not None:
+        # Local side effects belong to our executor, not the reasoning session.
+        # Per-turn environments=[] also removes environment-owned native tools.
+        for key,value in {'features.shell_tool':'false','features.request_permissions_tool':'false',
+                          'skills.include_instructions':'false','skills.bundled.enabled':'false',
+                          'mcp_servers.lupita_guarded.enabled':'true',
+                          'mcp_servers.lupita_guarded.required':'true',
+                          'mcp_servers.lupita_guarded.enabled_tools':'["run_command"]',
+                          'mcp_servers.lupita_guarded.default_tools_approval_mode':'"prompt"',
+                          # Only the user-authorized owned entry point is preapproved.
+                          # Its command sandbox and durable execution gates still apply.
+                          'mcp_servers.lupita_guarded.tools.run_command.approval_mode':'"approve"',
+                          'mcp_servers.lupita_guarded.command':json.dumps(sys.executable),
+                          'mcp_servers.lupita_guarded.args':json.dumps(['-B',str(Path(__file__).with_name('guarded_tools.py')),'--context',str(guard_context)]),
+                          'mcp_servers.lupita_guarded.tool_timeout_sec':'135'}.items():
+            command+=['-c',key+'='+value]
     return command
 
 
@@ -150,11 +167,21 @@ class ProjectAgent:
         self.project=descriptor['id'];self.root=Path(descriptor['root']);self.runtime=self.scope/'runtime'
         self.folder=self.runtime/'recovery-console';self.module=lambda n:module(self.release,n)
         self.context_reader=context_reader;self.client=None;self.conversation=None
-        self._account=None;self._streamed=False
+        self._account=None;self._streamed=False;self._active_guard=None
 
     def close(self):
         if self.client:self.client.close()
         self.client=None
+
+    def _write_guard_context(self, selected, account, runtime):
+        from guarded_tools import atomic_context
+        value={'schema':1,'active':bool(self._active_guard),'project':self.project,
+               'control_root':self.descriptor['control_root_ref'],'project_root':str(self.root),
+               'selected':selected,'account_home':str(account['home']),'native_runtime':str(runtime)}
+        if self._active_guard:
+            value.update(self._active_guard)
+            value['sandbox_policy']=sandbox(self._active_guard['mode'],self.root)
+        atomic_context(self.folder/'guard-context.json',value)
 
     def _connect(self,selected):
         if self.client:
@@ -162,13 +189,15 @@ class ProjectAgent:
             if (selected.get('pool')!=binding['pool'] or
                     selected.get('account_binding_id') not in {None,binding['account_id']}):
                 raise ValueError('Conversation account changed; no cross-account turn allowed')
+            self._write_guard_context(selected,self._account,self.module('launcher')._codex_native_runtime())
             return
         accounts=self.module('codex_accounts');account=accounts.get_account(selected['account_pool_id'])
         identity=accounts.read_identity(account)
         env=accounts.account_environment(account)
         env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8',AI_CONTROL_DISABLE_RESOURCE_REFRESH='1')
         runtime=self.module('launcher')._codex_native_runtime()
-        client=Client(server_command(runtime,account['home']),str(self.root),env,self.folder/'agent-service')
+        self._write_guard_context(selected,account,runtime)
+        client=Client(server_command(runtime,account['home'],self.folder/'guard-context.json'),str(self.root),env,self.folder/'agent-service')
         client.start()
         try:
             snapshot={'account':client.request('account/read',{}),
@@ -187,20 +216,42 @@ class ProjectAgent:
                 'authorization to act. The user performs MFA and sends external communications. '
                 'Do not send/post messages, run production changes, buy anything or change account access '
                 'unless the current user has explicitly authorized the specific action. '
-                'Do not use another browser profile or project context. Toyota Edge is not verified in the '
-                'local browser binding: do not claim access or automate another profile. Web search is separate. '
+                'Do not use another browser profile or project context. Browser access requires this project\'s '
+                'verified binding: do not claim unverified access or automate another profile. Web search is separate. '
                 'Use the project context as evidence; verify stale claims before acting. A follow-up in this '
                 'same conversation may refer to the immediately preceding proposal; ask only if ambiguous. '
                 'Do not resume an interrupted or uncertain operation automatically. '
+                'Use lupita_guarded.run_command for local commands, file reads and edits. '
+                'The reasoning session has no native execution environment; the controller executes '
+                'each tool with the current project permissions. A tool failure stops dependent work. '
+                'Never start a nested AI CLI or a background polling loop. A successful command or '
+                'InProgress status does not establish task completion or service health. '
                 'Keep answers direct, concise and in the user language. Show useful progress, not internal '
                 'routing/guardrail boilerplate. Report actual failures and do not invent completion. '
                 + FILE_READ_POLICY
             )
             params={'cwd':str(self.root),'model':selected['model'],'sandbox':'workspace-write',
                     'approvalPolicy':'on-request','approvalsReviewer':'user','developerInstructions':instructions}
-            conversation.ensure_thread({**params,'ephemeral':False},params)
+            conversation.ensure_thread({**params,'ephemeral':False,'environments':[]},params)
             self.client=client;self.conversation=conversation;self._account=account
         except BaseException:client.close();raise
+
+    def status(self):
+        """Local evidence only; this never resumes a task or asks a provider."""
+        report=console_session.status(self.folder/'history.jsonl',self.project)
+        latest=self.folder/'last-turn.json'
+        last=json.loads(latest.read_text(encoding='utf-8')) if latest.exists() else {}
+        workflow=last.get('workflow_id')
+        if workflow:
+            report['execution_control']=self.module('execution_guard').workflow_status(
+                self.project,workflow,root=self.descriptor['control_root_ref'])
+        thread=self.folder/'codex-thread.json'
+        if thread.exists():
+            value=json.loads(thread.read_text(encoding='utf-8'))
+            if value.get('project')!=self.project:raise ValueError('Foreign conversation state')
+            report['turn_state']=(value.get('pending_turn') or {}).get('phase','idle')
+        report['automatic_replay']=False
+        return report
 
     def run(self,text,identity,*,emit=print,approval=None):
         from project_console import append
@@ -209,6 +260,24 @@ class ProjectAgent:
         if prior and prior.get('project')!=self.project:raise ValueError('Foreign conversation state')
         if (prior.get('pending_turn') or {}).get('phase') in {'reserved','running','unknown','interrupt_requested'}:
             raise UnknownTurn('Hay una operación sin resultado confirmado; revisa /status antes de repetirla')
+        intent_module=self.module('conversation_intent');guard=self.module('execution_guard')
+        guard_root=self.descriptor['control_root_ref'];history_path=self.folder/'history.jsonl'
+        pairs=console_session.recent_history(history_path,self.project,limit=12)
+        dialogue=[]
+        for pair in pairs:
+            if pair.get('event')!='returned' or not pair.get('final_text'):continue
+            for role,key in [('user','human_text'),('assistant','final_text')]:
+                dialogue.append({'role':role,'content':pair[key],'project':self.project,'id':pair['request_id']})
+        intent=intent_module.resolve_followup(text,dialogue,project=self.project)
+        if intent['status']=='needs_clarification':
+            emit(intent['question'])
+            return {'project':self.project,'request_id':identity,'state':'NEEDS_CLARIFICATION','exit_code':0,'provider_calls':0}
+        resolved_text=intent['resolved_task']
+        previous_path=self.folder/'last-turn.json'
+        last=json.loads(previous_path.read_text(encoding='utf-8')) if previous_path.exists() else {}
+        workflow=(last.get('workflow_id') or last.get('request_id')) if intent['status']=='resolved' else identity
+        workflow=workflow or identity
+        guard.require_dispatch(self.project,workflow,root=guard_root)
         bridge_path=self.folder/'bridge-pending.json'
         bridge_pending=json.loads(bridge_path.read_text(encoding='utf-8')) if bridge_path.exists() else None
         if bridge_pending:
@@ -218,6 +287,7 @@ class ProjectAgent:
                 raise UnknownTurn('Asesoría pendiente '+str(bridge_pending.get('bridge',{}).get('request_id','sin referencia'))+'; no se reenviará. Consulta /status')
         request=self.folder/'requests'/identity;request.mkdir(parents=True,exist_ok=False)
         (request/'task.txt').write_text(text,encoding='utf-8')
+        (request/'intent.json').write_text(json.dumps(intent,indent=2,ensure_ascii=False),encoding='utf-8')
         history=self.folder/'history.jsonl'
         append(history,{'event':'reserved','project':self.project,'request_id':identity,
                         'human_text':text,'attempt':1,'transport':'codex-app-server'})
@@ -227,7 +297,7 @@ class ProjectAgent:
             try:
                 router=self.module('router');packet_module=self.module('packet')
                 state=console_session.load(self.runtime,self.project)
-                mode='meeting' if state['mode']=='meeting' else router.infer_mode(text)
+                mode='meeting' if state['mode']=='meeting' else router.infer_mode(resolved_text)
                 # Public web research uses native search, not a logged-in browser capture.
                 if mode=='browser':mode='review'
                 previous=self.folder/'last-turn.json'
@@ -278,7 +348,7 @@ class ProjectAgent:
                         def expand_requested(routing):
                             return include_explicit_candidate(original_expand(routing),requested,mode,action)
                         accounts.expand_routing=expand_requested
-                    packet=packet_module.create_task_packet(self.project,mode=mode,action=action,task=text,
+                    packet=packet_module.create_task_packet(self.project,mode=mode,action=action,task=resolved_text,
                         request_id=identity,approval_mode=self.module('policy').infer_approval_mode(text))
                 finally:
                     packet_module.build_context=original
@@ -287,6 +357,8 @@ class ProjectAgent:
                     if accounts and original_expand:accounts.expand_routing=original_expand
                     if jev and original_choose:jev.choose=original_choose
                 selected=packet.route['selected']
+                packet.route['workflow_id']=workflow
+                guard.require_dispatch(self.project,workflow,selected=selected,root=guard_root)
                 if requested and selected.get('profile')!=requested['profile']:
                     raise ValueError('No se respetó el modelo solicitado; no se inició otro modelo')
                 if selected.get('agent')!='codex' or selected.get('pool')!='openai_personal':
@@ -308,6 +380,7 @@ class ProjectAgent:
                     emit('La asesoría sigue pendiente de confirmar. Se conservó su referencia; no se reenvió ni se inició otro trabajador.')
                     return payload
                 if not packet.advice.get('attached'):self.module('director_advice').attach_advice(packet)
+                self._active_guard={'workflow_id':workflow,'request_id':identity,'mode':mode}
                 self._connect(selected)
                 resources=self.module('global_resources')
                 reservation=resources.acquire_reservation(packet_id=packet.packet_id,project=self.project,
@@ -335,14 +408,22 @@ class ProjectAgent:
                             if type(total.get(native)) is int:usage_total[native]=total[native]
                 params={'cwd':str(self.root),'input':[{'type':'text','text':packet.text}],
                     'model':selected['model'],'effort':selected.get('effort'),'approvalPolicy':'on-request',
-                    'sandboxPolicy':sandbox(mode,self.root),'summary':'concise','clientUserMessageId':identity}
+                    'sandboxPolicy':sandbox(mode,self.root),'environments':[],
+                    'summary':'concise','clientUserMessageId':identity}
                 previous_pending=(self.conversation.state.get('pending_turn') or {}).get('request_id')
+                guard.claim_operation(self.project,workflow,'turn-'+identity,selected=selected,root=guard_root)
                 turn_attempted=True
-                outcome=self.conversation.turn(params,eventcallback=on_event,approvalcallback=approval,timeout=1200)
+                def check_dispatch():
+                    guard.require_dispatch(self.project,workflow,selected=selected,root=guard_root)
+                outcome=self.conversation.turn(params,eventcallback=on_event,approvalcallback=approval,
+                                               dispatch_guard=check_dispatch,timeout=1200)
                 if self._streamed:emit('')
                 elif outcome.get('final_text'):emit(outcome['final_text'])
                 code=0 if outcome['status']=='completed' else 130 if outcome['status']=='interrupted' else 2
                 result_state='RESPONSE_READY' if code==0 and action=='ask' else 'NEEDS_REVIEW' if code==0 else 'UNKNOWN_EFFECT'
+                guard.finish_operation(self.project,workflow,'turn-'+identity,
+                    state='response_received_unverified' if code==0 else 'uncertain',
+                    reason='' if code==0 else 'turn_not_completed',root=guard_root)
                 payload={'packet_id':packet.packet_id,'request_id':identity,'project':self.project,
                     'agent':'codex','exit_code':code,'state':result_state,'mode':mode,
                     'thread_id':outcome['thread_id'],'turn_id':outcome['turn_id'],'final_text':outcome.get('final_text',''),
@@ -351,7 +432,7 @@ class ProjectAgent:
                 result_path=Path(payload['result_dir']);result_path.mkdir(parents=True,exist_ok=True)
                 (result_path/'result.json').write_text(json.dumps(payload,indent=2,ensure_ascii=False),encoding='utf-8')
                 (request/'stdout.log').write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
-                previous.write_text(json.dumps({'mode':mode,'status':outcome['status'],'request_id':identity}),encoding='utf-8')
+                previous.write_text(json.dumps({'mode':mode,'status':outcome['status'],'request_id':identity,'workflow_id':workflow}),encoding='utf-8')
                 append(history,{'event':'returned' if code==0 else 'failed','project':self.project,'request_id':identity,
                                 'exit_code':code,'state':result_state,'final_text':payload['final_text'],'result_dir':str(result_path)})
                 try:
@@ -360,6 +441,11 @@ class ProjectAgent:
                 except Exception:pass
                 return payload
             except BaseException as error:
+                if turn_attempted:
+                    guard.hold_workflow(self.project,workflow,operation_id='turn-'+identity,
+                                        reason='turn_interrupted_or_failed',root=guard_root)
+                    previous_path.write_text(json.dumps({'mode':packet.mode,'status':'unknown',
+                        'request_id':identity,'workflow_id':workflow}),encoding='utf-8')
                 if isinstance(error,KeyboardInterrupt) and self.client and self.conversation:
                     pending=self.conversation.state.get('pending_turn') or {}
                     if pending.get('turn_id'):
@@ -380,6 +466,9 @@ class ProjectAgent:
                 diagnostic.write(type(error).__name__+': '+str(error)+'\n');diagnostic.flush()
                 raise
             finally:
+                self._active_guard=None
+                from guarded_tools import atomic_context
+                atomic_context(self.folder/'guard-context.json',{'schema':1,'project':self.project,'active':False})
                 (request/'agent-events.jsonl').write_text(''.join(json.dumps(e,ensure_ascii=False)+'\n' for e in events),encoding='utf-8')
                 pending=(self.conversation.state.get('pending_turn') or {}) if self.conversation else {}
                 submitted=bool(outcome) or (turn_attempted and pending.get('request_id')!=previous_pending and pending.get('phase') not in {'cancelled','rejected'})

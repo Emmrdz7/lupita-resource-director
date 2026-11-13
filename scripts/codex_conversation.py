@@ -189,12 +189,33 @@ class Conversation:
         if cancel is None:return False
         return bool(cancel.is_set() if hasattr(cancel,'is_set') else cancel())
 
-    def turn(self, params, eventcallback=None, approvalcallback=None, timeout=1200, cancel=None):
+    def turn(self, params, eventcallback=None, approvalcallback=None, timeout=1200, cancel=None, dispatch_guard=None):
         if not self._turn_lock.acquire(blocking=False):raise UnknownTurn('A turn is already active')
-        try:return self._turn(params,eventcallback,approvalcallback,timeout,cancel)
+        try:return self._turn(params,eventcallback,approvalcallback,timeout,cancel,dispatch_guard)
         finally:self._turn_lock.release()
 
-    def _turn(self, params, eventcallback, approvalcallback, timeout, cancel):
+    def interrupt_and_confirm(self, timeout=5):
+        """Stop only our active turn and drain confirmation; never resend input."""
+        pending=self.state.get('pending_turn') or {}
+        if pending.get('phase') in {'completed','failed','interrupted','cancelled','rejected'}:
+            return True
+        turn_id=pending.get('turn_id')
+        if not turn_id:return False
+        deadline=time.monotonic()+max(0,timeout)
+        pending['phase']='interrupt_requested';self._save()
+        try:
+            self.client.request('turn/interrupt',{'threadId':self.thread_id,'turnId':turn_id},timeout=max(.01,min(2,timeout)))
+            while time.monotonic()<deadline:
+                event=self.client.next_event(timeout=min(.2,max(.01,deadline-time.monotonic())))
+                if not event:continue
+                values=event.get('params') or {};turn=values.get('turn') or {}
+                if event.get('method')=='turn/completed' and values.get('threadId')==self.thread_id and turn.get('id')==turn_id:
+                    if turn.get('status') in {'completed','failed','interrupted'}:
+                        pending.update(phase=turn['status'],finished_utc=_stamp());self._save();return True
+        except Exception:pass
+        pending.update(phase='unknown',finished_utc=_stamp());self._save();return False
+
+    def _turn(self, params, eventcallback, approvalcallback, timeout, cancel, dispatch_guard=None):
         if not self.thread_id:raise ValueError('Bind a thread first')
         old=self.state.get('pending_turn') or {}
         if old.get('phase') in {'reserved','running','unknown','interrupt_requested'}:
@@ -208,11 +229,19 @@ class Conversation:
         pending={'request_id':uuid.uuid4().hex,'turn_id':None,'phase':'reserved','created_utc':_stamp(),
                  'params_sha256':hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()}
         self.state['pending_turn']=pending;self._save()
-        items=[];final_messages=[];deltas=[];turn_id=None;interrupted=False
+        items=[];final_messages=[];deltas=[];turn_id=None;interrupted=False;start_attempted=False
+        def check_dispatch():
+            if dispatch_guard:
+                try:dispatch_guard()
+                except Exception:
+                    if turn_id:self.interrupt_and_confirm(timeout=min(5,max(.01,deadline-time.monotonic())))
+                    raise
         try:
+            check_dispatch()
             if self._cancelled(cancel):
                 pending.update(phase='cancelled',finished_utc=_stamp());self._save()
                 return {'thread_id':self.thread_id,'turn_id':None,'status':'cancelled','final_text':'','items':[]}
+            start_attempted=True
             result=self.client.request('turn/start',values,timeout=min(30,max(.01,deadline-time.monotonic())))
             turn=result.get('turn') if isinstance(result,dict) else None
             if not isinstance(turn,dict) or not isinstance(turn.get('id'),str):raise TransportError('Missing turn identity')
@@ -220,6 +249,7 @@ class Conversation:
             while True:
                 left=deadline-time.monotonic()
                 if left<=0:raise RequestTimeout('Turn completion timed out; not retried')
+                check_dispatch()
                 if self._cancelled(cancel) and not interrupted:
                     interrupted=True;pending['phase']='interrupt_requested';self._save()
                     self.client.request('turn/interrupt',{'threadId':self.thread_id,'turnId':turn_id},timeout=min(5,left))
@@ -233,11 +263,14 @@ class Conversation:
                 if method=='turn/completed':event_turn=(payload.get('turn') or {}).get('id')
                 if event_turn is not None and event_turn!=turn_id:continue
                 if 'id' in event and 'method' in event:
+                    check_dispatch()
                     if approvalcallback is None:raise ApprovalRequired('Server request needs explicit handling: '+method)
                     response=approvalcallback(event)
                     if response is None:raise ApprovalRequired('Server request was not answered: '+method)
                     self.client.respond(event['id'],response)
-                elif eventcallback is not None:eventcallback(event)
+                elif eventcallback is not None:
+                    check_dispatch()
+                    eventcallback(event)
                 if method=='item/agentMessage/delta':
                     if isinstance(payload.get('delta'),str):deltas.append(payload['delta'])
                 elif method=='item/completed':
@@ -256,4 +289,6 @@ class Conversation:
         except RPCError:
             pending.update(phase='rejected' if turn_id is None else 'unknown',finished_utc=_stamp());self._save();raise
         except BaseException:
-            pending.update(phase='unknown',finished_utc=_stamp());self._save();raise
+            if pending.get('phase') not in {'completed','failed','interrupted','cancelled','rejected'}:
+                pending.update(phase='unknown' if start_attempted else 'rejected',finished_utc=_stamp());self._save()
+            raise

@@ -1,8 +1,10 @@
 {
   "schema": 1,
-  "template_version": "3.3.2",
-  "base_release": "project-cli-capabilities-3.3.2",
+  "template_version": "3.4.0",
+  "base_release": "project-cli-capabilities-3.4.0",
   "native_execution_guard_required": true,
+  "default_frontend": "guarded-conversation",
+  "native_agy_gateway": false,
   "context_payloads": [],
   "files": [
     {
@@ -86,6 +88,10 @@
       "sha256": "d8645c12ac2f05b0ad00bb0db9429c02ec3eb83714290753160ef2623f0ba49b"
     },
     {
+      "path": "src/work_control/conversation_intent.py",
+      "sha256": "3ec7b553b4b9508a35f7ef69b6e18520c3a30101b2c183ee4b08123423287595"
+    },
+    {
       "path": "src/work_control/director_advice.py",
       "sha256": "0556dbc0340ed8830c60f729044dd4c4219f6e41445df2af17c80eb3f93851c4"
     },
@@ -102,12 +108,28 @@
       "sha256": "7a5b21c86a6d117b4fd8c083f77b6ccd708e72d3e08fce3dc6f040b617bfbd13"
     },
     {
+      "path": "src/work_control/execution_feedback.py",
+      "sha256": "77caec6f94ddb4593bbad3e93dfabce89b41a3e86409c92655b96b59081ae246"
+    },
+    {
+      "path": "src/work_control/execution_guard.py",
+      "sha256": "a411755275ae1d5fffe829ccd23e22503a7bcbdc6fa46cdb4b75fffbece9ea65"
+    },
+    {
       "path": "src/work_control/frontdoor_dispatch.py",
       "sha256": "9ee9581d6b03c98aa914868930688612d4e7941b2632f82bf2d2f21727f26ab4"
     },
     {
       "path": "src/work_control/global_resources.py",
       "sha256": "a8f6de9b4967a07a846a9510c33bc04ad64c9b8abb3c9bbd78b8f17be8acd3bb"
+    },
+    {
+      "path": "src/work_control/guard_state.py",
+      "sha256": "ed6646b4ccd276d54080865edab182515f0ee65c371caeefb4fa26c29f797249"
+    },
+    {
+      "path": "src/work_control/guarded_launch.py",
+      "sha256": "633acfa050faaf640644cdc17881000c251ec635d37a80c5294c055678f12e52"
     },
     {
       "path": "src/work_control/indexer.py",
@@ -119,7 +141,7 @@
     },
     {
       "path": "src/work_control/jev_director.py",
-      "sha256": "bb60b590e9334d65f976289b74f38e3aca60cf623e0c61b82d564717b374ab90"
+      "sha256": "0139d029bacfb2026d2c6d63991bf66529397e16b4a9059ded07ca9c8e2783de"
     },
     {
       "path": "src/work_control/jev_evaluation.py",
@@ -135,7 +157,7 @@
     },
     {
       "path": "src/work_control/launcher.py",
-      "sha256": "7bd5ee2be7cfe4e0fef62c1fc66d8c9990d2b5173242541367961fe1764e152e"
+      "sha256": "34dcd3f1c2fcc3e0ef23dca5b3dab7d56f350ac82b417fd3329133f201bcab79"
     },
     {
       "path": "src/work_control/locks.py",
@@ -190,6 +212,10 @@
       "sha256": "86b81d43cd9988fa6db4abdcefcf8acb28b4f77ef6f477cacd0942ea3c53cf1b"
     },
     {
+      "path": "src/work_control/provider_health.py",
+      "sha256": "784e6f5e05ebf1975e5c54fd9570596289168cdd01bd536da9499bf5fa21667d"
+    },
+    {
       "path": "src/work_control/quota_projection.py",
       "sha256": "68e3977ae02cd55a936658f245e972f8a8c3b1a03c980d66c7c64fe5c2dffd2d"
     },
@@ -199,7 +225,7 @@
     },
     {
       "path": "src/work_control/resource_balancer.py",
-      "sha256": "03d6795e862a8fb440c49292a1e8eceb6f4638038d6e769f2ddd36bc7a7e6a13"
+      "sha256": "567495d431ed3d048a1050b0982afe598191539153841dd1b5795c95884ad649"
     },
     {
       "path": "src/work_control/resource_menu.py",
@@ -211,7 +237,7 @@
     },
     {
       "path": "src/work_control/router.py",
-      "sha256": "c27029950f2a06d1e9bf1d40628342d1ef83d85ea1c565ae647c7d7611a0b0be"
+      "sha256": "43f7f8ec3012dce585b170ede5f94e704eeeaca0ea67e1ceb99fcf157cf93f7f"
     },
     {
       "path": "src/work_control/security.py",
@@ -248,6 +274,38 @@
     {
       "path": "src/work_control/work_memory_worker.py",
       "sha256": "de00b92120bd464da5283607886585f0cba871e2b86fab1bd3188e974630bafc"
+    },
+    {
+      "path": "console/codex_conversation.py",
+      "sha256": "842b7853013be0bf7955a596b2a3bdcfd3a3bcdb7f4ffdfa1dac31d1122bfd83"
+    },
+    {
+      "path": "console/console_input.py",
+      "sha256": "8daf117c7da4fe0a134af2033ddad709857586a845c5bb41d5226a5892877a04"
+    },
+    {
+      "path": "console/console_session.py",
+      "sha256": "e252180646b1ecd0f72549d2caf502c3fc041479b747444ab623a039c732277d"
+    },
+    {
+      "path": "console/guarded_command.py",
+      "sha256": "aaceb1bf72f05c21c3614b9695801ccd48c0eb8afb7797f99f07156951a15bb0"
+    },
+    {
+      "path": "console/guarded_tools.py",
+      "sha256": "68e477815d70dfe0e1227d98f1f99fb7e5392eb175384dbe6037d0d225a1ec11"
+    },
+    {
+      "path": "console/guarded_worker.py",
+      "sha256": "29e7177c50670ea1517108fadc7e44c2683e59501088615568d3ab7a32296ee2"
+    },
+    {
+      "path": "console/project_agent.py",
+      "sha256": "4f42a20f8106fb932fdf18ece4f65b998ceb4b3fb5149793e3157e762c1f9117"
+    },
+    {
+      "path": "console/project_console.py",
+      "sha256": "f1a12639580bc76acaaef9c65943d1e9d725ed9264977e1b5960c116c8b87d13"
     }
   ]
 }

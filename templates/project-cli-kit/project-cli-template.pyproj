@@ -17,7 +17,18 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="src\work_control\guard_state.py" />
+    <Compile Include="src\work_control\execution_guard.py" />
+    <Compile Include="src\work_control\guarded_launch.py" />
     <Compile Include="build_kit_manifest.py" />
+    <Compile Include="console\project_console.py" />
+    <Compile Include="console\console_input.py" />
+    <Compile Include="console\project_agent.py" />
+    <Compile Include="console\codex_conversation.py" />
+    <Compile Include="console\console_session.py" />
+    <Compile Include="console\guarded_tools.py" />
+    <Compile Include="console\guarded_command.py" />
+    <Compile Include="console\guarded_worker.py" />
     <Compile Include="chat\session-runtime\remote_registry.py" />
     <Compile Include="chat\session-runtime\session_launcher.py" />
     <Compile Include="chat\session-runtime\stderr_filter.py" />

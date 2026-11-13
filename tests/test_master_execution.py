@@ -134,9 +134,10 @@ class MasterExecutionTests(unittest.TestCase):
             }),
         ):
             spec = launcher.build_command_spec(self.packet, action="launch")
-        overrides = [spec.command[index + 1] for index, value in enumerate(spec.command) if value == "-c"]
-        self.assertIn('cli_auth_credentials_store="file"', overrides)
-        self.assertIn('forced_login_method="chatgpt"', overrides)
+        descriptor = json.loads(Path(spec.command[spec.command.index('--job') + 1]).read_text(encoding='utf-8'))
+        self.assertEqual(descriptor['selected']['account_binding_id'], 'synthetic-workspace')
+        self.assertEqual(descriptor['selected']['account_pool_id'], 'personal')
+        self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
         self.assertEqual(spec.env["CODEX_HOME"], account["home"])
         self.assertFalse(spec.interactive)
 
@@ -204,6 +205,8 @@ class MasterExecutionTests(unittest.TestCase):
                              'usage': {'output_tokens': 694}})
         stderr = 'AGY_ERROR: ' + json.dumps({'status': 'UNAVAILABLE', 'error_code': 503, 'short_error': message})
         with (
+            # Exercise post-transport handling with a synthetic adapter only.
+            patch('work_control.execution_guard.require_controlled_route'),
             patch('work_control.agy_models.load_catalog', return_value=[{'id': model}]),
             patch.object(launcher, '_resolve_program', return_value=['synthetic-worker']),
             patch.object(launcher.subprocess, 'run', return_value=subprocess.CompletedProcess(
@@ -226,6 +229,7 @@ class MasterExecutionTests(unittest.TestCase):
     def test_capacity_persistence_failure_does_not_erase_original_error(self) -> None:
         self.packet.route['selected'].update(agent='agy', model='gpt-oss-120b-medium')
         with (
+            patch('work_control.execution_guard.require_controlled_route'),
             patch('work_control.agy_models.load_catalog', return_value=[{'id': 'gpt-oss-120b-medium'}]),
             patch('work_control.provider_health.observe_agy_failure', side_effect=launcher.ConfigError('cannot persist')),
             patch.object(launcher, '_resolve_program', return_value=['synthetic-worker']),

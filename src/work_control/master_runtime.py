@@ -48,6 +48,9 @@ def prepare_runtime(workspace: Path, source: Path) -> Path:
     finally:
         bootstrap_lock.unlink(missing_ok=True)
     os.environ["AI_CONTROL_CONFIG_SOURCE_ROOT"] = str(source)
+    # Account suspension and workflow holds are shared with the project CLIs.
+    # Only task artifacts/memory belong to Master's private runtime.
+    os.environ["AI_CONTROL_GUARD_ROOT"] = str(source)
     os.environ["AI_CONTROL_ROOT"] = str(runtime)
     os.environ["AI_CONTROL_REQUIRE_SANDBOX"] = "1"
     jev_template = workspace / "lupita-resource-director" / "config" / "jev-director.template.json"

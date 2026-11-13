@@ -1,9 +1,16 @@
-Reusable project CLI factory and updater, version 3.2.0
+Reusable project CLI factory and updater, version 3.4.0
 
 This kit creates a new, private CLI from a sealed controller with the shared
 owner resource pools, a project-local Jev AI director and bounded
 Work-Memory. The factory path does not change TRR, existing projects or the
 global release; the separate updater targets only an explicitly named CLI.
+
+Version 3.4 starts new projects in the sealed guarded conversation console.
+The main executor and delegated workers share persistent provider/workflow
+holds. The launcher never falls back to an unguarded native AGY gateway.
+Conversation, memory and provider credentials are not bundled in the kit.
+Legacy native session files remain solely for existing identity/history
+compatibility, not as the default entry point for a new project.
 
 Version 3 uses one modular runtime for RPMINC, Personal, Station and new CLIs:
 the shared resource pool, optional authenticated Bridge, Jev as resource

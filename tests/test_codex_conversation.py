@@ -142,6 +142,36 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(interrupts,[{'threadId':'thread-own','turnId':'turn-own'}])
         self.assertEqual(result['status'],'interrupted')
 
+    def test_guard_interrupt_confirmation_allows_unrelated_new_turn_without_replay(self):
+        self.conv.ensure_thread({});checks=[]
+        self.client.events=[self.complete('interrupted')]
+        def guard():
+            checks.append(True)
+            if len(checks)>1:raise RuntimeError('workflow held')
+        with self.assertRaisesRegex(RuntimeError,'workflow held'):
+            self.conv.turn({},dispatch_guard=guard,timeout=1)
+        self.assertEqual(self.conv.state['pending_turn']['phase'],'interrupted')
+        self.assertEqual([m for m,_ in self.client.calls].count('turn/start'),1)
+        self.client.events=[self.complete()]
+        self.assertEqual(self.conv.turn({},timeout=1)['status'],'completed')
+
+    def test_guard_rejection_before_send_is_known_and_does_not_stick_conversation(self):
+        self.conv.ensure_thread({})
+        def guard():raise RuntimeError('blocked before send')
+        with self.assertRaises(RuntimeError):self.conv.turn({},dispatch_guard=guard,timeout=1)
+        self.assertEqual(self.conv.state['pending_turn']['phase'],'rejected')
+        self.assertNotIn('turn/start',[m for m,_ in self.client.calls])
+
+    def test_unconfirmed_guard_interruption_remains_unknown_not_replayed(self):
+        self.conv.ensure_thread({});checks=[]
+        def guard():
+            checks.append(True)
+            if len(checks)>1:raise RuntimeError('workflow held')
+        with self.assertRaises(RuntimeError):self.conv.turn({},dispatch_guard=guard,timeout=.02)
+        self.assertEqual(self.conv.state['pending_turn']['phase'],'unknown')
+        with self.assertRaises(conversation.UnknownTurn):self.conv.turn({},timeout=.02)
+        self.assertEqual([m for m,_ in self.client.calls].count('turn/start'),1)
+
     def test_uncertain_thread_start_cannot_create_second_thread(self):
         self.client.failure='thread/start'
         with self.assertRaises(conversation.RequestTimeout):self.conv.ensure_thread({})

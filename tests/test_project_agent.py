@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
+sys.path.insert(0,str(ROOT/'src'))
+from work_control import conversation_intent, execution_guard, config as guard_config
 spec=importlib.util.spec_from_file_location('project_agent_test',ROOT/'scripts/project_agent.py')
 agent=importlib.util.module_from_spec(spec);spec.loader.exec_module(agent)
 
@@ -69,12 +71,16 @@ class ConnectionTests(unittest.TestCase):
         self.identity={'account_id':'account-own','user_id':'user-own'}
         self.checked=dict(self.identity)
         self.modules={
+            'conversation_intent':conversation_intent,
+            'execution_guard':execution_guard,
             'launcher':SimpleNamespace(_codex_native_runtime=lambda:'own-codex.exe'),
             'codex_accounts':SimpleNamespace(get_account=lambda _:self.account,
                 read_identity=lambda _:self.identity,
                 account_environment=lambda _:{'CODEX_HOME':str(self.home)},
                 validate_snapshot=lambda *_:self.checked),
         }
+        aliases=patch.dict(guard_config.PROJECT_ALIASES,{'tcna':'tcna'})
+        aliases.start();self.addCleanup(aliases.stop)
         self.instance=agent.ProjectAgent(self.descriptor,self.scope,self.root/'release',lambda _,name:self.modules[name],lambda *_a,**_k:'')
         self.conversations=[]
         outer=self
@@ -157,6 +163,11 @@ class ExecutionAccountingTests(ConnectionTests):
         self.assertEqual(outcomes[0][1]['usage']['total_tokens'],45)
         self.assertEqual(len(ledger),1);self.assertEqual(len(released),1)
         self.assertEqual(released[0]['reservation_id'],'own-lease')
+        status=self.instance.status()
+        self.assertFalse(status['automatic_replay'])
+        operations=status['execution_control']['operations']
+        self.assertEqual(operations[-1]['state'],'response_received_unverified')
+        self.assertNotEqual(operations[-1]['state'],'verified')
 
 
 class OperationalPolicyTests(unittest.TestCase):

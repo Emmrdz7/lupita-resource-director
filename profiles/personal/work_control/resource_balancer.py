@@ -1420,6 +1420,9 @@ def balance_candidates(
         floor = max(quality_floor, int(item.get("minimum_quality_floor", quality_floor))) if accuracy_policy_active else quality_floor
         target = max(quality_target, int(item.get("minimum_quality_target", quality_target))) if accuracy_policy_active else quality_target
         reasons: list[str] = []
+        from .conversation_intent import specialization_matches
+        if not specialization_matches(item, str(item.get("task_text") or "")):
+            reasons.append("specialized persona does not match task domain")
         if agent == "vendor-api":
             # Migration fixtures cannot lower the floor for newly added APIs.
             floor = max(floor, vendor_quality_floor, int(item.get("minimum_quality_floor", vendor_quality_floor)))

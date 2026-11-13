@@ -18,6 +18,43 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="scripts\project_console.py" />
+    <Compile Include="scripts\console_input.py" />
+    <Compile Include="scripts\project_agent.py" />
+    <Compile Include="scripts\codex_conversation.py" />
+    <Compile Include="scripts\console_session.py" />
+    <Compile Include="scripts\guarded_tools.py" />
+    <Compile Include="scripts\guarded_command.py" />
+    <Compile Include="scripts\guarded_worker.py" />
+    <Compile Include="scripts\snapshot_prevention_state.py" />
+    <Compile Include="scripts\deploy_prevention_release.py" />
+    <Compile Include="scripts\sync_console_template.py" />
+    <Compile Include="src\work_control\guard_state.py" />
+    <Compile Include="src\work_control\execution_guard.py" />
+    <Compile Include="src\work_control\guarded_launch.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\guard_state.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\execution_guard.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\guarded_launch.py" />
+    <Compile Include="profiles\personal\work_control\guard_state.py" />
+    <Compile Include="profiles\personal\work_control\execution_guard.py" />
+    <Compile Include="profiles\personal\work_control\guarded_launch.py" />
+    <Compile Include="profiles\station\work_control\guard_state.py" />
+    <Compile Include="profiles\station\work_control\execution_guard.py" />
+    <Compile Include="profiles\station\work_control\guarded_launch.py" />
+    <Compile Include="templates\project-cli-kit\console\project_console.py" />
+    <Compile Include="templates\project-cli-kit\console\console_input.py" />
+    <Compile Include="templates\project-cli-kit\console\project_agent.py" />
+    <Compile Include="templates\project-cli-kit\console\codex_conversation.py" />
+    <Compile Include="templates\project-cli-kit\console\console_session.py" />
+    <Compile Include="templates\project-cli-kit\console\guarded_tools.py" />
+    <Compile Include="templates\project-cli-kit\console\guarded_command.py" />
+    <Compile Include="templates\project-cli-kit\console\guarded_worker.py" />
+    <Compile Include="tests\test_prevention_release.py" />
+    <Compile Include="tests\test_prevention_jev_contract.py" />
+    <Compile Include="tests\test_prevention_execution_gate.py" />
+    <Compile Include="tests\test_incident_guard.py" />
+    <Compile Include="tests\test_guarded_worker.py" />
+    <Compile Include="tests\test_guarded_tools.py" />
     <Compile Include="master_cli.py" />
     <Compile Include="profiles\personal\cli\ai_resource_status.py" />
     <Compile Include="profiles\personal\cli\personal_entry.py" />
@@ -438,6 +475,12 @@
     <Content Include="releases\project-cli-capabilities-3.3.1\manifest.json" />
     <Content Include="releases\project-cli-capabilities-3.3.1\project-cli-capabilities-3.3.1.zip" />
     <Content Include="releases\project-cli-capabilities-3.3.1\project-cli-capabilities-3.3.1.zip.sha256" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="docs\PREVENTION-RELEASE.md" />
+    <Content Include="releases\project-cli-capabilities-3.4.0\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.4.0\project-cli-capabilities-3.4.0.zip" />
+    <Content Include="releases\project-cli-capabilities-3.4.0\project-cli-capabilities-3.4.0.zip.sha256" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
 </Project>

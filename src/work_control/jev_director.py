@@ -20,7 +20,7 @@ from . import jev_router
 
 
 CATALOG_FORMAT = "group-variant-v3-independent-dispatch"
-_GROUP_FIELDS = ("pool", "account_pool_id", "agent", "model", "cost_class", "quality_tier", "capabilities")
+_GROUP_FIELDS = ("pool", "account_pool_id", "agent", "model", "cost_class", "quality_tier", "capabilities", "agy_agent", "task_keywords", "agent_description")
 
 
 def enabled(project: str) -> bool:
@@ -58,14 +58,17 @@ def _write(record: dict) -> None:
                    (record["decision_id"], time.time(), json.dumps(record, ensure_ascii=False)))
 
 
-def operational_candidates(candidates: list[dict], usage: dict, resource_config: dict, mode: str) -> list[dict]:
-    """Keep availability/user/account constraints, not heuristic quality floors."""
+def operational_candidates(candidates: list[dict], usage: dict, resource_config: dict, mode: str, task: str | None = None) -> list[dict]:
+    """Keep availability/account/domain constraints; Jev chooses among matches."""
     disabled = {str(a).lower() for a in resource_config.get("disabled_agents", [])}
     pinned = resource_config.get("pinned_modes", {}).get(mode)
     result = []
     seen = set()
     for candidate in candidates:
         item = dict(candidate)
+        from .conversation_intent import specialization_matches
+        if not specialization_matches(item, task if task is not None else str(item.get("task_text") or "")):
+            continue
         pool, model = str(item.get("pool", "")), item.get("model")
         record = usage.get("pools", {}).get(pool, {})
         catalog = record.get("available_models")
@@ -94,7 +97,8 @@ def build_catalog(choices: list[dict]) -> tuple[dict, dict[tuple[str, str], dict
     grouped: dict[str, list[dict]] = {}
     group_values: dict[str, dict] = {}
     for item in choices:
-        values = {key: item.get(key) for key in _GROUP_FIELDS}
+        values = {key: item.get(key) for key in _GROUP_FIELDS
+                  if key not in {"agy_agent", "task_keywords", "agent_description"} or item.get(key)}
         values["capabilities"] = sorted(str(value) for value in (values.get("capabilities") or []))
         key = json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         grouped.setdefault(key, []).append(item)
@@ -257,11 +261,16 @@ def choose(*, project: str, task: str, mode: str, complexity: str,
            candidates: list[dict], usage: dict, resource_config: dict,
            shadow: dict | None, allow_advisory: bool = True,
            selection_contract: dict | None = None) -> tuple[dict, dict]:
+    from .conversation_intent import requires_resolution
+    if requires_resolution(task):
+        raise ConfigError("Resuelve primero la referencia a la propuesta anterior; no se consultó ni seleccionó un modelo")
     config = jev_router.load_config()
-    choices = operational_candidates(candidates, usage, resource_config, mode)
+    choices = operational_candidates(candidates, usage, resource_config, mode, task)
     from .resource_override import read as read_override, constrain_workers, constrain_advisors, annotate_request
     user_override = read_override(project)
     choices = constrain_workers(choices, user_override)
+    if shadow and shadow.get("profile") not in {item["profile"] for item in choices}:
+        shadow = None
     decision_id = uuid.uuid4().hex
     record: dict[str, Any] = {
         "decision_id": decision_id, "project": project, "authority": "jev",
@@ -446,7 +455,9 @@ def record_outcome(decision_id: str, *, exit_code: int, duration_seconds: float,
             raise ValueError("failed execution cannot be verified passed")
         verification_evidence = str(evidence.resolve())
         evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
+    from .execution_feedback import usage_status
     record = {"exit_code": exit_code, "duration_seconds": duration_seconds, "usage": usage,
+              "usage_status": usage_status(usage),
               "reported_cost_usd": _reported_cost(usage), "verification": verification,
               "verification_evidence": verification_evidence,
               "verification_evidence_sha256": evidence_hash,
@@ -475,6 +486,7 @@ def record_outcome(decision_id: str, *, exit_code: int, duration_seconds: float,
                         merged[key] = value
                 return merged
             record["usage"] = merge_usage(previous.get("usage", {}), usage)
+            record["usage_status"] = usage_status(record["usage"])
             if (record["reported_cost_usd"] is not None and previous.get("reported_cost_usd") is not None
                     and record["reported_cost_usd"] != previous["reported_cost_usd"]):
                 raise ValueError("reported cost cannot change in a verification revision")
@@ -529,5 +541,8 @@ def summary(root=None) -> dict:
             "recent_outcomes": [{"decision_id": key, **{field: value.get(field) for field in
                 ("packet_id", "request_id", "exit_code", "completion_status", "verification", "reported_cost_usd")}}
                 for key, value in list(latest_outcomes.items())[-20:]],
+            "worker_usage_reported": sum(r.get("usage_status") == "reported" for r in outcome_rows),
+            "worker_usage_not_reported": sum(r.get("usage_status") != "reported" for r in outcome_rows),
+            "shadow_verified_outcomes": sum(latest_outcomes.get(r.get("decision_id"), {}).get("verification") == "verified_passed" for r in selected),
             "evidence_kind": "production_observations", "trained": False,
             "automatic_takeover": False}

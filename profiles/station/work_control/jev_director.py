@@ -21,7 +21,7 @@ from . import jev_router
 
 
 CATALOG_FORMAT = "group-variant-v3-independent-dispatch"
-_GROUP_FIELDS = ("pool", "account_pool_id", "agent", "model", "cost_class", "quality_tier", "capabilities")
+_GROUP_FIELDS = ("pool", "account_pool_id", "agent", "model", "cost_class", "quality_tier", "capabilities", "agy_agent", "task_keywords", "agent_description")
 
 
 def enabled(project: str) -> bool:
@@ -69,14 +69,17 @@ def _write(record: dict) -> None:
                    (record["decision_id"], time.time(), json.dumps(record, ensure_ascii=False)))
 
 
-def operational_candidates(candidates: list[dict], usage: dict, resource_config: dict, mode: str) -> list[dict]:
-    """Keep availability/user/account constraints, not heuristic quality floors."""
+def operational_candidates(candidates: list[dict], usage: dict, resource_config: dict, mode: str, task: str | None = None) -> list[dict]:
+    """Keep availability/account/domain constraints; Jev chooses among matches."""
     disabled = {str(a).lower() for a in resource_config.get("disabled_agents", [])}
     pinned = resource_config.get("pinned_modes", {}).get(mode)
     result = []
     seen = set()
     for candidate in candidates:
         item = dict(candidate)
+        from .conversation_intent import specialization_matches
+        if not specialization_matches(item, task if task is not None else str(item.get("task_text") or "")):
+            continue
         pool, model = str(item.get("pool", "")), item.get("model")
         record = usage.get("pools", {}).get(pool, {})
         record = record if isinstance(record, dict) else {}
@@ -124,7 +127,8 @@ def build_catalog(choices: list[dict]) -> tuple[dict, dict[tuple[str, str], dict
     grouped: dict[str, list[dict]] = {}
     group_values: dict[str, dict] = {}
     for item in choices:
-        values = {key: item.get(key) for key in _GROUP_FIELDS}
+        values = {key: item.get(key) for key in _GROUP_FIELDS
+                  if key not in {"agy_agent", "task_keywords", "agent_description"} or item.get(key)}
         values["capabilities"] = sorted(str(value) for value in (values.get("capabilities") or []))
         key = json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         grouped.setdefault(key, []).append(item)
@@ -217,11 +221,16 @@ def build_request(*, project: str, task: str, mode: str, choices: list[dict], us
 def choose(*, project: str, task: str, mode: str, complexity: str,
            candidates: list[dict], usage: dict, resource_config: dict,
            shadow: dict | None) -> tuple[dict, dict]:
+    from .conversation_intent import requires_resolution
+    if requires_resolution(task):
+        raise ConfigError("Resuelve primero la referencia a la propuesta anterior; no se consultó ni seleccionó un modelo")
     config = jev_router.load_config()
-    choices = operational_candidates(candidates, usage, resource_config, mode)
+    choices = operational_candidates(candidates, usage, resource_config, mode, task)
     from .resource_override import read as read_override, constrain_workers, constrain_advisors, annotate_request
     user_override = read_override(project)
     choices = constrain_workers(choices, user_override)
+    if shadow and shadow.get("profile") not in {item["profile"] for item in choices}:
+        shadow = None
     baseline_shadow = shadow
     shadow, learning = learned_shadow(project=project, mode=mode, complexity=complexity,
                                        candidates=choices, baseline=shadow)
@@ -418,8 +427,8 @@ def learned_advisory_shadow(project, mode, complexity, eligible):
             result = bridge.get('result')
             if result:
                 info['outcome_feedback'] += 1
-                if result.get('status') != 'ready':
-                    continue
+            if not result or result.get('status') != 'ready':
+                continue
             info['examples'] += 1
             votes[label] = votes.get(label, 0) + 1
         ordered = sorted(votes, key=lambda label: (-votes[label], label))
@@ -476,10 +485,10 @@ def learned_shadow(*, project: str, mode: str, complexity: str,
     """Online imitation of prior Jev choices; never a production selector.
 
     Matching task-class labels are learned from the local journal. Failed or
-    uncertain executions provide negative feedback and are excluded. Three
-    observations are required. This is imitation, not proof of model quality.
+    uncertain executions provide no reusable example. Three independently
+    verified successes are required. This is imitation, not proof of quality.
     """
-    info = {"method": "contextual_teacher_frequency_v1", "examples": 0,
+    info = {"method": "verified_contextual_teacher_frequency_v2", "examples": 0,
             "outcome_feedback": 0, "prediction_source": "programmatic_baseline",
             "authority": "shadow", "automatic_takeover": False,
             "quality_improvement_proven": False}
@@ -508,8 +517,10 @@ def learned_shadow(*, project: str, mode: str, complexity: str,
         outcome = outcomes.get(decision_id)
         if outcome:
             info["outcome_feedback"] += 1
-            if outcome.get("exit_code") != 0 or outcome.get("verification") == "verified_failed":
-                continue
+        if (not outcome or outcome.get("exit_code") != 0
+                or outcome.get("verification") != "verified_passed"
+                or not outcome.get("verification_evidence_sha256")):
+            continue
         profile = row["selected_profile"]
         votes[profile] = votes.get(profile, 0) + 1
         info["examples"] += 1
@@ -525,36 +536,94 @@ def learned_shadow(*, project: str, mode: str, complexity: str,
 
 def record_outcome(decision_id: str, *, exit_code: int, duration_seconds: float, usage: dict,
                    verification: str = "not_independently_verified",
-                   verification_evidence: str | None = None, request_id: str | None = None) -> None:
+                   verification_evidence: str | None = None, packet_id: str | None = None,
+                   request_id: str | None = None, completion_status: str | None = None) -> None:
+    """Append outcome revisions; one Jev decision identifies one execution.
+
+    Re-delivery is idempotent. Verification revisions remain auditable but do not
+    become extra executions/cost samples. This records evidence, never training.
+    """
+    from pathlib import Path
+    import re
+    from .execution_feedback import normalize_usage
+    usage = normalize_usage(usage)
     allowed = {"not_independently_verified", "verified_passed", "verified_failed"}
-    if (verification not in allowed or type(exit_code) is not int
-            or type(duration_seconds) not in (int, float)
-            or not math.isfinite(duration_seconds) or duration_seconds < 0):
+    if verification not in allowed:
         raise ValueError("invalid verification status")
+    if (not isinstance(decision_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", decision_id)
+            or type(exit_code) is not int or type(duration_seconds) not in (int, float)
+            or not math.isfinite(duration_seconds) or duration_seconds < 0 or not isinstance(usage, dict)):
+        raise ValueError("invalid execution outcome")
+    for value in (packet_id, request_id, completion_status):
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", value)):
+            raise ValueError("invalid outcome metadata")
+    evidence_hash = None
     if verification != "not_independently_verified":
-        if not verification_evidence or not Path(verification_evidence).is_file():
-            raise ValueError("verified outcome requires existing evidence")
-    from .jev_telemetry import safe_usage
-    usage = safe_usage(usage)
+        if not isinstance(verification_evidence, str):
+            raise ValueError("verified outcome requires existing file evidence")
+        evidence = Path(verification_evidence)
+        if (not evidence.is_absolute() or not evidence.is_file()
+                or not 0 < evidence.stat().st_size <= 2_000_000):
+            raise ValueError("verified outcome requires bounded existing file evidence")
+        if verification == "verified_passed" and exit_code != 0:
+            raise ValueError("failed execution cannot be verified passed")
+        verification_evidence = str(evidence.resolve())
+        evidence_hash = hashlib.sha256(evidence.read_bytes()).hexdigest()
+    from .execution_feedback import usage_status
     record = {"exit_code": exit_code, "duration_seconds": duration_seconds, "usage": usage,
+              "usage_status": usage_status(usage),
               "reported_cost_usd": _reported_cost(usage), "verification": verification,
-              "verification_evidence": verification_evidence, "request_id": request_id}
+              "verification_evidence": verification_evidence,
+              "verification_evidence_sha256": evidence_hash,
+              "packet_id": packet_id, "request_id": request_id, "completion_status": completion_status}
     with closing(_database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         decision = db.execute("SELECT record FROM decisions WHERE id=?", (decision_id,)).fetchone()
         if not decision or json.loads(decision[0]).get("status") != "selected":
             raise ValueError("outcome requires an actual selected Jev decision")
         previous = db.execute("SELECT record FROM outcomes WHERE decision_id=? ORDER BY created DESC,rowid DESC LIMIT 1",
                               (decision_id,)).fetchone()
-        if previous and json.loads(previous[0]) == record:
-            return
+        if previous:
+            previous = json.loads(previous[0])
+            if previous.get("exit_code") != exit_code or previous.get("duration_seconds") != duration_seconds:
+                raise ValueError("execution facts cannot change in a verification revision")
+            for key in ("packet_id", "request_id"):
+                if record[key] and previous.get(key) and record[key] != previous[key]:
+                    raise ValueError("outcome identity cannot change between revisions")
+            for key in ("packet_id", "request_id", "completion_status"):
+                record[key] = record[key] or previous.get(key)
+            def merge_usage(before, after):
+                merged = dict(before)
+                for key, value in after.items():
+                    if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+                        merged[key] = merge_usage(merged[key], value)
+                    elif key in merged and merged[key] != value:
+                        raise ValueError("reported usage cannot change in a verification revision")
+                    else:
+                        merged[key] = value
+                return merged
+            record["usage"] = merge_usage(previous.get("usage", {}), usage)
+            record["usage_status"] = usage_status(record["usage"])
+            if (record["reported_cost_usd"] is not None and previous.get("reported_cost_usd") is not None
+                    and record["reported_cost_usd"] != previous["reported_cost_usd"]):
+                raise ValueError("reported cost cannot change in a verification revision")
+            if record["reported_cost_usd"] is None:
+                record["reported_cost_usd"] = previous.get("reported_cost_usd")
+            # A repeated process receipt must not erase later verification.
+            if verification == "not_independently_verified" and previous.get("verification") in {"verified_passed", "verified_failed"}:
+                for key in ("verification", "verification_evidence", "verification_evidence_sha256"):
+                    record[key] = previous.get(key)
+            if record == previous:
+                return
         db.execute("INSERT INTO outcomes VALUES (?,?,?)", (decision_id, time.time(), json.dumps(record)))
-    from .service_telemetry import active_correlation, record as audit
-    audit("jev", "execution_outcome", correlation_id=active_correlation(decision_id),
+    from .service_telemetry import record as audit
+    audit("jev", "execution_outcome", correlation_id=record.get("request_id") or decision_id,
           decision_id=decision_id, exit_code=exit_code,
-          duration_ms=round(duration_seconds * 1000), verification=verification,
+          duration_ms=round(duration_seconds * 1000), verification=record["verification"],
           cost_usd=record["reported_cost_usd"])
-    audit("programmatic", "learning_feedback", correlation_id=active_correlation(decision_id),
-          decision_id=decision_id, exit_code=exit_code, verification=verification,
+
+    audit("programmatic", "learning_feedback", correlation_id=record.get("request_id") or decision_id,
+          decision_id=decision_id, exit_code=exit_code, verification=record["verification"],
           source="jev_execution", recorded=True)
 
 
@@ -568,11 +637,13 @@ def record_execution_result(route: dict, *, exit_code: int, duration_seconds: fl
         return False
     evidence = Path(result_dir) / "result.json"
     verification = "verified_passed" if state == "VERIFIED" and evidence.is_file() else "not_independently_verified"
-    usage = metrics.get("worker_usage") or metrics.get("usage") or {}
+    from .execution_feedback import usage_from_metrics
+    usage = usage_from_metrics(metrics)
     record_outcome(decision_id, exit_code=exit_code, duration_seconds=duration_seconds,
                    usage=usage, verification=verification,
                    verification_evidence=str(evidence) if evidence.is_file() else None,
-                   request_id=request_id)
+                   request_id=request_id, packet_id=metrics.get("packet_id"),
+                   completion_status=state.lower())
     return True
 
 
@@ -584,7 +655,7 @@ def summary(root=None) -> dict:
                 "reported_tokens": 0, "average_decision_seconds": None,
                 "average_execution_seconds": None, "reported_cost_usd": None,
                 "verified_passed": 0, "verified_failed": 0,
-                "learning_method": "contextual_teacher_frequency_v1",
+                "learning_method": "verified_contextual_teacher_frequency_v2",
                 "learning_examples": 0, "learning_feedback": 0,
                 "learned_shadow_predictions": 0, "quality_improvement_proven": False,
                 "automatic_takeover": False}
@@ -611,8 +682,15 @@ def summary(root=None) -> dict:
             "reported_cost_usd": (round(sum(reported_costs), 6) if reported_costs else None),
             "verified_passed": sum(r.get("verification") == "verified_passed" for r in outcome_rows),
             "verified_failed": sum(r.get("verification") == "verified_failed" for r in outcome_rows),
-            "learning_method": "contextual_teacher_frequency_v1",
-            "learning_examples": len(selected), "learning_feedback": len(latest_outcomes),
+            "learning_method": "verified_contextual_teacher_frequency_v2",
+            "observed_decisions": len(selected),
+            "learning_examples": sum(r.get("verification") == "verified_passed"
+                and bool(r.get("verification_evidence_sha256")) and r.get("exit_code") == 0
+                for key, r in latest_outcomes.items() if key in {d.get("decision_id") for d in selected}),
+            "learning_feedback": len(latest_outcomes),
+            "unverified": sum(r.get("verification") == "not_independently_verified" for r in outcome_rows),
+            "worker_usage_reported": sum(r.get("usage_status") == "reported" for r in outcome_rows),
+            "worker_usage_not_reported": sum(r.get("usage_status") != "reported" for r in outcome_rows),
             "learned_shadow_predictions": sum(r.get("shadow_learning", {}).get("prediction_source") == "learned_teacher_choices" for r in selected),
             "quality_improvement_proven": False,
             "automatic_takeover": False}

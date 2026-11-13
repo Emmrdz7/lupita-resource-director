@@ -369,16 +369,27 @@ def main(arguments: list[str] | None = None) -> int:
             if len(parts) != 3:
                 print('Uso: /bridge personal/pro|personal/deep-research|deepseek/chat <consulta>')
                 continue
+            from .master_intent import resolve_master_task
+            intent = resolve_master_task(parts[2], history, project_root=workspace_root,
+                                         runtime_root=Path(os.environ['AI_CONTROL_ROOT']))
             request = history.accept(raw)
+            request = history.bind_intent(request, intent)
             record("master", "request_accepted", correlation_id=request['id'],
                    request_id=request['id'], task_sha256=request['task_sha256'], mode="bridge")
             if remote_delivery:
                 record("remote", "input_bound", correlation_id=request['id'],
                        delivery_id=remote_delivery, request_id=request['id'])
+            if intent['status'] == 'needs_clarification':
+                print(intent['question'])
+                remote.result = intent['question']
+                continue
+            os.environ['AI_CONTROL_WORKFLOW_ID'] = request['workflow_id']
             try:
                 from .master_orchestration import manual_advice
+                from .execution_guard import require_dispatch
+                require_dispatch(project_id, request['workflow_id'])
                 own_context=memory.retrieve().get('context','') if memory.configured else ''
-                output = manual_advice(workspace_root,parts[1],parts[2],request_id=request['id'],context=own_context)
+                output = manual_advice(workspace_root,parts[1],intent['resolved_task'],request_id=request['id'],context=own_context)
                 remote.result = json.dumps(output, ensure_ascii=False, default=str)
                 print(remote.result)
                 exit_code = 0 if output.get('status') == 'completed' else 2
@@ -394,6 +405,8 @@ def main(arguments: list[str] | None = None) -> int:
                 record("master", "request_finished", correlation_id=request['id'], request_id=request['id'],
                        exit_code=2, reason_code="bridge_exception", verification="not_verified")
                 print(f'Bridge detenido: {exc}')
+            finally:
+                os.environ.pop('AI_CONTROL_WORKFLOW_ID', None)
             show_panel()
             continue
         if lowered == "/queue":
@@ -473,15 +486,26 @@ def main(arguments: list[str] | None = None) -> int:
             if not task:
                 print("Uso: /route <descripción de la tarea>")
                 continue
+            from .master_intent import resolve_master_task
+            intent = resolve_master_task(task, history, project_root=workspace_root,
+                                         runtime_root=Path(os.environ['AI_CONTROL_ROOT']))
+            if intent['status'] == 'needs_clarification':
+                print(intent['question'])
+                remote.result = intent['question']
+                continue
+            task = intent['resolved_task']
             print("Consultando la selección del Director; no ejecuta la tarea.")
             route_id = uuid.uuid4().hex
             os.environ['AI_CONTROL_MASTER_REQUEST_ID'] = route_id
+            os.environ['AI_CONTROL_WORKFLOW_ID'] = intent.get('workflow_id') or route_id
             record("master", "route_requested", correlation_id=route_id,
                    request_id=route_id, task_sha256=hashlib.sha256(task.encode()).hexdigest())
             if remote_delivery:
                 record("remote", "input_bound", correlation_id=route_id,
                        delivery_id=remote_delivery, request_id=route_id)
             try:
+                from .execution_guard import require_dispatch
+                require_dispatch(project_id, os.environ['AI_CONTROL_WORKFLOW_ID'])
                 code = _call_director(
                     ["route", "--project", project_id, "--task", task, "--action", "ask"]
                 )
@@ -493,26 +517,42 @@ def main(arguments: list[str] | None = None) -> int:
                 print(f"No se pudo consultar la ruta: {exc}")
             finally:
                 os.environ.pop('AI_CONTROL_MASTER_REQUEST_ID', None)
+                os.environ.pop('AI_CONTROL_WORKFLOW_ID', None)
             continue
         if raw.startswith("/"):
             print("Comando desconocido. Escribe /help.")
             continue
 
-        print("Recibido. Enviando la tarea LupItA al Director para selección y ejecución.")
+        from .master_intent import resolve_master_task
+        intent = resolve_master_task(raw, history, project_root=workspace_root,
+                                     runtime_root=Path(os.environ['AI_CONTROL_ROOT']))
         request = history.accept(raw)
+        request = history.bind_intent(request, intent)
         record("master", "request_accepted", correlation_id=request['id'],
                request_id=request['id'], task_sha256=request['task_sha256'], mode="delegate")
         if remote_delivery:
             record("remote", "input_bound", correlation_id=request['id'],
                    delivery_id=remote_delivery, request_id=request['id'])
         print(f"Solicitud conservada: {request['id'][:8]}")
+        if intent['status'] == 'needs_clarification':
+            print(intent['question'])
+            remote.result = intent['question']
+            record('master', 'intent_needs_clarification', correlation_id=request['id'],
+                   request_id=request['id'], reason_code='unresolved_followup')
+            continue
+        task = intent['resolved_task']
+        print("Recibido. Enviando la tarea LupItA al Director para selección y ejecución.")
         os.environ['AI_CONTROL_MASTER_REQUEST_ID'] = request['id']
+        os.environ['AI_CONTROL_WORKFLOW_ID'] = request['workflow_id']
         started = time.monotonic()
         try:
             from .master_runtime import assert_source_running
             from .locks import project_writer_lock
+            from .execution_guard import require_dispatch
             assert_source_running()
-            # Keep continuity out of the text classified by the Director/Jev.
+            require_dispatch(project_id, request['workflow_id'])
+            # General handoff remains separate; a short follow-up must include
+            # its exact selected proposal BEFORE resource classification.
             # One delegated process returns to this prompt with captured output.
             if handoff_text:
                 os.environ["AI_CONTROL_TASK_CONTEXT_FILE"] = str(
@@ -520,7 +560,7 @@ def main(arguments: list[str] | None = None) -> int:
                 )
             with project_writer_lock("lupita-master"):
                 result = _call_director([
-                    "delegate", "--project", project_id, "--task", raw,
+                    "delegate", "--project", project_id, "--task", task,
                     "--strategy", "single",
                 ])
         except KeyboardInterrupt:
@@ -532,6 +572,7 @@ def main(arguments: list[str] | None = None) -> int:
         finally:
             os.environ.pop("AI_CONTROL_TASK_CONTEXT_FILE", None)
             os.environ.pop('AI_CONTROL_MASTER_REQUEST_ID', None)
+            os.environ.pop('AI_CONTROL_WORKFLOW_ID', None)
         history.finish(request, result)
         record("master", "request_finished", correlation_id=request['id'], request_id=request['id'],
                exit_code=result, duration_ms=round((time.monotonic()-started)*1000),
@@ -546,7 +587,7 @@ def main(arguments: list[str] | None = None) -> int:
         if result == 0:
             from .router import infer_mode
 
-            if infer_mode(raw) == "build":
+            if infer_mode(task) == "build":
                 from .indexer import rebuild_index
 
                 print("Actualizando el índice después de la respuesta del trabajador...")

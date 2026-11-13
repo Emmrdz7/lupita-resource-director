@@ -24,6 +24,12 @@ class ProjectReleasePackagingTests(unittest.TestCase):
                 archive.extractall(base / 'standalone')
             kit = base / 'standalone' / builder.NAME
             self.assertTrue((kit / 'project-cli-template.pyproj').is_file())
+            for name in ('project_console', 'console_input', 'project_agent', 'codex_conversation',
+                         'console_session', 'guarded_tools', 'guarded_command', 'guarded_worker'):
+                module = kit / 'console' / (name + '.py')
+                self.assertTrue(module.is_file(), name)
+                self.assertEqual(module.read_bytes(), (ROOT / 'scripts' / (name + '.py')).read_bytes(), name)
+                compile(module.read_bytes(), str(module), 'exec')
             for entry in ('provision_project.py', 'upgrade_existing.py'):
                 with self.subTest(entry=entry):
                     result = subprocess.run([sys.executable, '-E', '-B', str(kit / entry), '--help'],

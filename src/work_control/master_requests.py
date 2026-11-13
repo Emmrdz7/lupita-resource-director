@@ -29,6 +29,15 @@ class RequestHistory:
         save_json(self.root / (request['id'] + '.json'), request)
         return request
 
+    def bind_intent(self, request: dict, resolution: dict) -> dict:
+        """Attach derived intent without changing the original user request."""
+        request = {**request, 'intent': resolution,
+                   'workflow_id': resolution.get('workflow_id') or request['id']}
+        if resolution.get('status') == 'needs_clarification':
+            request['state'] = 'needs_clarification'
+        save_json(self.root / (request['id'] + '.json'), request)
+        return request
+
     def recent(self, limit=6) -> list[dict]:
         paths = sorted(self.root.glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)
         result = []

@@ -372,9 +372,8 @@ def select_route(
             agy_catalog = []
             print("AGY: catálogo no verificado; sus perfiles quedan fuera de esta selección.")
         routing = filter_available_profiles(routing, agy_catalog)
-    if project_id == "lupita":
-        from .provider_health import apply_cooldowns
-        routing = apply_cooldowns(routing)
+    from .provider_health import apply_cooldowns
+    routing = apply_cooldowns(routing)
     usage = load_usage()
     if project_id == "lupita" and os.environ.get("AI_CONTROL_MASTER_AUDIT_ROOT"):
         from .master_telemetry import active_correlation, pool_snapshot

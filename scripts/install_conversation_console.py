@@ -14,7 +14,7 @@ import sys
 from project_console import IDS, no_google, plain, resolve
 
 FILES=('project_console.py','console_input.py','project_agent.py',
-       'codex_conversation.py','console_session.py')
+       'codex_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
 
 
 def atomic(path,data):
@@ -32,7 +32,8 @@ def install(control,project,evidence):
     descriptor,scope,release=resolve(control,project);no_google(control)
     import prompt_toolkit  # Fail before changing a launcher if input support is absent.
     source=Path(__file__).resolve().parent
-    payloads={name:(source/name).read_bytes() for name in FILES}
+    files=FILES+tuple(name for name in ('local_supervisor.py',) if (source/name).exists())
+    payloads={name:(source/name).read_bytes() for name in files}
     digests={name:hashlib.sha256(data).hexdigest() for name,data in payloads.items()}
     identity=hashlib.sha256(json.dumps(digests,sort_keys=True).encode()).hexdigest()[:16]
     host=plain(control/'project-console'/identity)

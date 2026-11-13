@@ -58,8 +58,9 @@ def install(control,evidence):
     editor_data=(ROOT/'scripts/console_input.py').read_bytes()
     digest=hashlib.sha256(host_data).hexdigest()
     editor_digest=hashlib.sha256(editor_data).hexdigest()
-    extra={name:(ROOT/'scripts'/name).read_bytes() for name in
-           ('project_agent.py','codex_conversation.py','console_session.py')}
+    names=('project_agent.py','codex_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
+    names+=tuple(name for name in ('local_supervisor.py',) if (ROOT/'scripts'/name).exists())
+    extra={name:(ROOT/'scripts'/name).read_bytes() for name in names}
     identity=hashlib.sha256(host_data+editor_data+b''.join(extra.values())).hexdigest()
     host=control/'project-console'/identity[:16]/script.name
     atomic(host,host_data)
@@ -97,6 +98,12 @@ def install(control,evidence):
         atomic(manifest,(json.dumps(continuity,indent=2,ensure_ascii=False)+'\n').encode())
         launch=scope/'Start-Current-AI.ps1'
         (evidence/(project+'-Start-Current.before.ps1')).write_bytes(launch.read_bytes())
+        settings=scope/'config/console.json'
+        current=json.loads(settings.read_text(encoding='utf-8-sig')) if settings.exists() else {'schema':1}
+        if settings.exists():(evidence/(project+'-console.before.json')).write_bytes(settings.read_bytes())
+        current.update(backend='conversation')
+        atomic(settings,(json.dumps(current,indent=2)+'\n').encode())
+        extra_checks='\n'.join("if ((Get-FileHash -LiteralPath '"+str(host.with_name(name)).replace("'","''")+"' -Algorithm SHA256).Hash.ToLowerInvariant() -ne '"+hashlib.sha256(data).hexdigest()+"') { throw 'Console module integrity mismatch: "+name+"' }" for name,data in extra.items())
         # Existing desktop entries already converge on this stable wrapper.
         text=f'''#Requires -Version 5.1
 [CmdletBinding()]
@@ -110,6 +117,7 @@ Set-Location -LiteralPath '{d['root'].replace("'","''")}'
 $hostScript = '{host}'
 if ((Get-FileHash -LiteralPath $hostScript -Algorithm SHA256).Hash.ToLowerInvariant() -ne '{digest}') {{ throw 'Console host integrity mismatch' }}
 if ((Get-FileHash -LiteralPath '{host.with_name('console_input.py')}' -Algorithm SHA256).Hash.ToLowerInvariant() -ne '{editor_digest}') {{ throw 'Console editor integrity mismatch' }}
+{extra_checks}
 & '{sys.executable}' -B $hostScript --project {project} --control '{control}'
 exit $LASTEXITCODE
 '''

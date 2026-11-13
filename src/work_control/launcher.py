@@ -306,75 +306,19 @@ def build_command_spec(packet: TaskPacket, *, action: str) -> CommandSpec:
                     or selected.get("account_binding_email") != identity["email"]):
                 raise ConfigError("Task does not match its bound Codex account")
             env["CODEX_HOME"] = account["home"]
-        reasoning_override = f'model_reasoning_effort="{effort}"'
         if packet.project == "lupita":
             capabilities, temporary_env = _master_codex_capabilities(
                 packet, sandbox_mode="read-only" if action_name == "ask" else "workspace-write",
-                interactive=action_name == "launch" and not headless_worker, launch=load_launch(),
+                interactive=False, launch=load_launch(),
             )
             env.update(temporary_env)
-        if action_name == "ask" or headless_worker:
-            final_output_path = result_dir / "final.txt"
-            sandbox_mode = "read-only" if action_name == "ask" else "workspace-write"
-            command = [
-                "codex",
-                "exec",
-                "-C",
-                str(root),
-                "-m",
-                model,
-                "-c",
-                reasoning_override,
-                "-c",
-                'approval_policy="never"',
-                "-s",
-                sandbox_mode,
-                "--skip-git-repo-check",
-                "--ephemeral",
-                "--json",
-                "--color",
-                "never",
-                "-o",
-                str(final_output_path),
-            ]
-            if os.name == "nt" and load_launch().get("codex_windows_sandbox"):
-                command += ["-c", "windows.sandbox=" + json.dumps(load_launch()["codex_windows_sandbox"])]
-            if accounts_configured():
-                command += ["-c", 'cli_auth_credentials_store="file"', "-c", 'forced_login_method="chatgpt"']
-            if os.environ.get("AI_CONTROL_REQUIRE_SANDBOX") == "1":
-                # Auth stays in the selected home; unrelated personal plugins
-                # and user config are not loaded into engineering workers.
-                command += ["--ignore-user-config"]
-            if packet.mode == "meeting":
-                command += ["--output-schema", str(_schema_path("meeting-response.json"))]
-            if capabilities is not None:
-                command += ["-c", "allow_login_shell=false", "-c",
-                            "sandbox_workspace_write.network_access=" + str(capabilities["network"]["enabled"]).lower()]
-            command += ["-"]
-            stdin_text = packet.text
-            if capabilities is not None:
-                stdin_text += _capability_context(capabilities)
-        else:
-            command = [
-                "codex",
-                "-C",
-                str(root),
-                "-m",
-                model,
-                "-c",
-                reasoning_override,
-                "-s",
-                "workspace-write",
-                "-a",
-                "on-request",
-                "--no-alt-screen",
-                _local_packet_prompt(packet),
-            ]
-            if capabilities is not None:
-                command[-1:-1] = ["-c", "allow_login_shell=false", "-c",
-                                   "sandbox_workspace_write.network_access=" + str(capabilities["network"]["enabled"]).lower()]
-                command[-1] += _capability_context(capabilities)
-            interactive = True
+        from .guarded_launch import prepare_worker
+        command, final_path = prepare_worker(packet, action=action_name, result_dir=result_dir, capabilities=capabilities, settings=load_launch())
+        final_output_path = Path(final_path)
+        stdin_text = packet.text
+        interactive = False
+        if capabilities is not None:
+            stdin_text += _capability_context(capabilities)
 
     elif agent == "agy":
         from .agy_models import model_arguments
@@ -533,6 +477,8 @@ def _check_execution_authorization(
             )
 
     selected = packet.route["selected"]
+    from .provider_health import require_available
+    require_available(selected)
     if packet.project == "lupita" and selected.get("agent") == "agy":
         from .provider_health import active_cooldown
         if active_cooldown(selected):
@@ -764,6 +710,10 @@ def _attach_execution_advice(packet: TaskPacket, owner: TaskPacket) -> bool:
     return True
 
 
+from .execution_guard import guarded_execution
+
+
+@guarded_execution
 def execute_packet(
     packet: TaskPacket,
     *,
@@ -778,6 +728,10 @@ def execute_packet(
     meeting_source: str = "pasted transcript",
     advisory_packet: TaskPacket | None = None,
 ) -> LaunchResult:
+    from .execution_guard import (require_dispatch, claim_operation, finish_operation,
+                                  packet_workflow, require_controlled_route)
+    workflow_id = packet_workflow(packet)
+    require_dispatch(packet.project, workflow_id, selected=packet.route["selected"], operation_id=packet.packet_id)
     _check_execution_authorization(
         packet,
         allow_yellow=allow_yellow,
@@ -785,6 +739,7 @@ def execute_packet(
         allow_red=allow_red,
         allow_expensive=allow_expensive,
     )
+    require_controlled_route(packet.route["selected"])
     spec = build_command_spec(packet, action=action)
     resolved_command = _resolve_program(spec.command)
     environment = os.environ.copy()
@@ -799,10 +754,15 @@ def execute_packet(
     # Pure packet/dry-run creation never reaches this point. Account identity,
     # local execution flags, pool restrictions and executable resolution have
     # all passed before a courier can make an external consultation.
+    claim_operation(packet.project, workflow_id, packet.packet_id, selected=packet.route["selected"])
     previous_text = packet.text
-    if _attach_execution_advice(packet, advisory_packet or packet) and spec.stdin_text is not None:
-        suffix = spec.stdin_text[len(previous_text):] if spec.stdin_text.startswith(previous_text) else ''
-        spec.stdin_text = packet.text + suffix
+    try:
+        if _attach_execution_advice(packet, advisory_packet or packet) and spec.stdin_text is not None:
+            suffix = spec.stdin_text[len(previous_text):] if spec.stdin_text.startswith(previous_text) else ''
+            spec.stdin_text = packet.text + suffix
+    except BaseException:
+        finish_operation(packet.project, workflow_id, packet.packet_id, state="uncertain", reason="advice_interrupted")
+        raise
     started_at = time.monotonic()
     timeout = int(load_launch().get("headless_timeout_seconds", 1200))
     if packet.project == "lupita" and os.environ.get("AI_CONTROL_MASTER_AUDIT_ROOT"):
@@ -908,13 +868,15 @@ def execute_packet(
     elif not spec.interactive:
         final_text = _extract_general_text(final_text)
 
-    if packet.project == "lupita" and spec.agent == "agy" and exit_code:
+    if spec.agent == "agy" and exit_code:
         # Capacity and quota are different. Record exact model availability,
         # never resubmit: an error after a model turn may have partial effects.
         try:
             from .provider_health import observe_agy_failure
             capacity = observe_agy_failure(packet.route["selected"], exit_code, stdout, stderr, packet.packet_id)
-            if capacity:
+            if capacity and capacity["reason"] == "account_suspended":
+                final_text += "\n\nAGY: cuenta suspendida; nuevas llamadas y continuaciones bloqueadas. No se reenvio la tarea."
+            elif capacity:
                 from .master_telemetry import record
                 record("pool", "capacity_cooldown", correlation_id=packet.packet_id,
                        agent=capacity["agent"], pool=capacity["pool"], model=capacity["model"],
@@ -965,6 +927,10 @@ def execute_packet(
         completion_status=("task_not_completed" if incomplete_execution else "process_failed" if exit_code else
                            "response_received_unverified" if final_text else "no_response"),
     )
+
+    finish_operation(packet.project, workflow_id, packet.packet_id,
+                     state="uncertain" if exit_code in {124, 130} else "failed" if exit_code else "response_received_unverified",
+                     reason="worker_result_uncertain" if exit_code in {124, 130} else "worker_failed" if exit_code else "")
 
     try:
         record_execution(

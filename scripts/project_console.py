@@ -412,7 +412,7 @@ def main(argv=None):
                 console_session.set_mode(scope/'runtime',descriptor['id'],'start' if value=='on' else 'end')
                 print('Modo reunión: respuestas y contexto, sin ejecutar el transcript.' if value=='on' else 'Modo trabajo.');continue
             if local=='/status' and agent:
-                print(json.dumps(console_session.status(folder/'history.jsonl',descriptor['id']),ensure_ascii=False,indent=2));continue
+                print(json.dumps(agent.status(),ensure_ascii=False,indent=2));continue
             if (local=='/history' or local.startswith('/history ')) and agent:
                 query=local.partition(' ')[2]
                 if query:print(console_session.search_history(folder/'history.jsonl',descriptor['id'],query,charbudget=7000))

@@ -137,9 +137,14 @@ class ProjectJevRuntimeTests(unittest.TestCase):
 
     def test_journal_learns_teacher_choices_but_has_no_production_authority(self):
         with patch.object(self.router, "_send_request", return_value=self.response()):
+            evidence = self.scope / "verified-fixture.json"
+            evidence.write_text('{"checks":[{"passed":true}]}')
             for _ in range(3):
-                _, info = self.choose()
+                observed, info = self.choose()
                 self.assertEqual(info["shadow_profile"], "strong")
+                self.director.record_outcome(observed["jev_decision_id"], exit_code=0,
+                    duration_seconds=1, usage={}, verification="verified_passed",
+                    verification_evidence=str(evidence))
             selected, info = self.choose()
         self.assertEqual(selected["selection_authority"], "jev")
         self.assertEqual(info["shadow_profile"], "cheap")
@@ -272,6 +277,8 @@ class ProjectJevRuntimeTests(unittest.TestCase):
             for mode in ("review", "plan", "meeting"):
                 with self.subTest(mode=mode):
                     packet.mode = mode
+                    packet.packet_id = "receipt-" + mode
+                    packet.request_id = "request-" + mode
                     receipt.reset_mock()
                     result = launcher.execute_packet(packet, action="ask")
                     self.assertEqual(result.state, "RESPONSE_READY")
