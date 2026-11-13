@@ -189,9 +189,23 @@ class MasterRuntimeTests(unittest.TestCase):
 
     def test_master_headless_agy_launch_uses_sandbox(self):
         task_packet, _ = self.make_packet("Implementa un cambio pequeño", action="launch")
-        with patch.dict(os.environ, {"AI_CONTROL_HEADLESS_WORKER": "1"}):
+        with (
+            patch.dict(os.environ, {"AI_CONTROL_HEADLESS_WORKER": "1"}),
+            patch('work_control.agy_controlled.require_adapter_ready') as admission,
+        ):
             spec = launcher.build_command_spec(task_packet, action="launch")
-        self.assertIn("--sandbox", spec.command)
+        descriptor_path = Path(spec.command[spec.command.index('--job') + 1])
+        raw = descriptor_path.read_bytes()
+        descriptor = json.loads(raw)
+        self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
+        self.assertEqual(spec.command[spec.command.index('--sha256') + 1], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(descriptor['selected'], task_packet.route['selected'])
+        self.assertEqual(descriptor['sandbox_policy']['type'], 'workspaceWrite')
+        self.assertEqual(descriptor['sandbox_policy']['writableRoots'], [str(self.workspace.resolve())])
+        admission.assert_called_with(task_packet.route['selected'])
+        self.assertNotIn("--model", spec.command)
+        self.assertNotIn("--effort", spec.command)
+        self.assertNotIn("--sandbox", spec.command)
         self.assertNotIn("--dangerously-skip-permissions", spec.command)
         self.assertFalse(spec.interactive)
         self.assertEqual(spec.cwd, str(self.workspace.resolve()))

@@ -92,6 +92,17 @@ class AgyModelsTests(unittest.TestCase):
         self.assertEqual(self.cache.read_bytes(), original)
         self.assertEqual(list(self.cache.parent.iterdir()), [self.cache])
 
+    def test_cached_only_never_starts_provider_when_cache_is_missing_or_stale(self):
+        with self.assertRaises(ConfigError):agy_models.load_catalog(cached_only=True)
+        self.run.assert_not_called()
+        agy_models.load_catalog()
+        self.run.reset_mock()
+        self.assertTrue(agy_models.load_catalog(cached_only=True))
+        self.run.assert_not_called()
+        with patch.object(agy_models.time, 'time', return_value=2000.0):
+            with self.assertRaises(ConfigError):agy_models.load_catalog(cached_only=True)
+        self.run.assert_not_called()
+
     def test_missing_cli_does_not_run_a_process(self):
         with patch.object(agy_models.shutil, "which", return_value=None):
             with self.assertRaises(ConfigError):

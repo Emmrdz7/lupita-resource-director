@@ -97,11 +97,13 @@ def _save_cache(path: Path, rows: list[dict]) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def load_catalog(force: bool = False) -> list[dict]:
-    path = control_root() / "runtime" / "agy-models.json"
+def load_catalog(force: bool = False, *, cached_only: bool = False, root=None) -> list[dict]:
+    path = (Path(root) if root is not None else control_root()) / "runtime" / "agy-models.json"
     cached = _fresh_cache(path)
     if cached is not None and not force:
         return cached
+    if cached_only:
+        raise ConfigError("No fresh local AGY catalog; no provider refresh was attempted")
     try:
         executable = shutil.which("agy")
         if not executable:

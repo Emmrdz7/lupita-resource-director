@@ -58,7 +58,7 @@ def install(control,evidence):
     editor_data=(ROOT/'scripts/console_input.py').read_bytes()
     digest=hashlib.sha256(host_data).hexdigest()
     editor_digest=hashlib.sha256(editor_data).hexdigest()
-    names=('project_agent.py','codex_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
+    names=('project_agent.py','codex_conversation.py','agy_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
     names+=tuple(name for name in ('local_supervisor.py',) if (ROOT/'scripts'/name).exists())
     extra={name:(ROOT/'scripts'/name).read_bytes() for name in names}
     identity=hashlib.sha256(host_data+editor_data+b''.join(extra.values())).hexdigest()
@@ -112,7 +112,7 @@ $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 $env:AI_CONTROL_DISABLE_RESOURCE_REFRESH = '1'
-$Host.UI.RawUI.WindowTitle = 'LupItA {project.upper()} | Jev + Codex'
+$Host.UI.RawUI.WindowTitle = 'LupItA {project.upper()} | Jev + pool'
 Set-Location -LiteralPath '{d['root'].replace("'","''")}'
 $hostScript = '{host}'
 if ((Get-FileHash -LiteralPath $hostScript -Algorithm SHA256).Hash.ToLowerInvariant() -ne '{digest}') {{ throw 'Console host integrity mismatch' }}

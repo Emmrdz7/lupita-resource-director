@@ -16,7 +16,7 @@ import re
 import sys
 import uuid
 
-HOST_FILES = ('guarded_worker.py', 'guarded_tools.py', 'guarded_command.py', 'codex_conversation.py',
+HOST_FILES = ('guarded_worker.py', 'guarded_tools.py', 'guarded_command.py', 'codex_conversation.py', 'agy_conversation.py',
               'project_agent.py', 'project_console.py', 'console_session.py', 'console_input.py')
 
 
@@ -51,8 +51,8 @@ def load_job(path, digest):
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError('Controlled worker descriptor changed')
     job = json.loads(raw)
-    if job.get('schema') != 1 or job.get('selected', {}).get('agent') != 'codex':
-        raise ValueError('Controlled worker requires an already selected Codex route')
+    if job.get('schema') != 1 or job.get('selected', {}).get('agent') not in {'codex', 'agy'}:
+        raise ValueError('Controlled worker requires an already selected controlled route')
     for key in ('project', 'packet_id', 'request_id', 'workflow_id'):
         if not isinstance(job.get(key), str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}', job[key]):
             raise ValueError('Invalid task identity')
@@ -129,9 +129,16 @@ def execute(job, prompt, *, client_factory=None):
     from work_control.guarded_launch import native_runtime
 
     selected = job['selected']
-    account = codex_accounts.get_account(str(selected.get('account_pool_id') or ''))
+    is_agy = selected['agent'] == 'agy'
+    if is_agy:
+        from work_control.agy_controlled import require_adapter_ready
+        accepted = require_adapter_ready(selected, root=job['control_root'])
+        from agy_conversation import Client as AgyClient, Conversation as AgyConversation, owned_command
+    # Codex's native command service is a local executor, not a second model.
+    # AGY reasoning is charged only to AGY; no Codex inference is requested.
+    account = codex_accounts.get_account('personal' if is_agy else str(selected.get('account_pool_id') or ''))
     identity = codex_accounts.read_identity(account)
-    if (selected.get('pool') != account['pool'] or selected.get('account_binding_id') != identity['account_id']
+    if not is_agy and (selected.get('pool') != account['pool'] or selected.get('account_binding_id') != identity['account_id']
             or selected.get('account_binding_email') != identity.get('account_email', identity.get('email'))):
         raise ValueError('Selected account identity changed; no provider task was sent')
     root = Path(job['control_root'])
@@ -190,18 +197,24 @@ def execute(job, prompt, *, client_factory=None):
         atomic_context(context_path, context)
         env = codex_accounts.account_environment(account)
         env.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8', AI_CONTROL_GUARD_ROOT=str(root))
-        command = server_command(runtime, account['home'], context_path)
-        command += ['-c', 'cli_auth_credentials_store="file"', '-c', 'forced_login_method="chatgpt"']
-        client = (client_factory or Client)(command,
+        if is_agy:
+            command = owned_command(accepted['runtime_path'], Path(job['result_dir']) / 'agy-isolation',
+                                    context_path, Path(job['result_dir']) / 'guarded-transport')
+        else:
+            command = server_command(runtime, account['home'], context_path)
+            command += ['-c', 'cli_auth_credentials_store="file"', '-c', 'forced_login_method="chatgpt"']
+        client = (client_factory or (AgyClient if is_agy else Client))(command,
                     job['project_root'], env, Path(job['result_dir']) / 'guarded-transport')
         client.start()
-        checked = codex_accounts.validate_snapshot(account, {
-            'account': client.request('account/read', {}), 'rate_limits': client.request('account/rateLimits/read', {})})
-        if checked['account_id'] != identity['account_id']:
-            raise ValueError('Provider account identity differs from the selected pool')
-        conversation = Conversation(client, job['project'], job['project_root'],
-            Path(job['result_dir']) / 'guarded-thread.json', account_binding={
-                'account_id': identity['account_id'], 'pool': selected['pool'], 'user_id': identity['user_id']})
+        if not is_agy:
+            checked = codex_accounts.validate_snapshot(account, {
+                'account': client.request('account/read', {}), 'rate_limits': client.request('account/rateLimits/read', {})})
+            if checked['account_id'] != identity['account_id']:
+                raise ValueError('Provider account identity differs from the selected pool')
+        binding = ({'provider': 'agy', 'email': accepted['account_email'], 'control_root': str(root)} if is_agy else {
+                    'account_id': identity['account_id'], 'pool': selected['pool'], 'user_id': identity['user_id']})
+        conversation = (AgyConversation if is_agy else Conversation)(client, job['project'], job['project_root'],
+            Path(job['result_dir']) / ('guarded-agy-thread.json' if is_agy else 'guarded-thread.json'), account_binding=binding)
         instructions = ('You are the worker already selected by Jev. Execute the supplied task; do not reroute, '
             'launch another AI worker, or repeat uncertain operations. Use only lupita_guarded.run_command '
             'for local commands and file operations. The reasoning turn has no native execution environment. '
@@ -221,11 +234,20 @@ def execute(job, prompt, *, client_factory=None):
             'summary': 'concise', 'clientUserMessageId': str(uuid.uuid4())},
             eventcallback=event_received, approvalcallback=no_approval, dispatch_guard=check_dispatch,
             timeout=job['timeout_seconds'])
+        if is_agy:
+            for key, value in (outcome.get('usage') or {}).items():
+                if type(value) is int and value >= 0:
+                    usage[key] = value
         check_dispatch()
         terminal = 'response_received_unverified' if outcome['status'] == 'completed' else 'failed'
         Path(job['final_output']).write_text(outcome.get('final_text', ''), encoding='utf-8')
         print(json.dumps({'type': 'turn.completed', 'usage': usage, 'status': outcome['status']}) , flush=True)
         return 0 if outcome['status'] == 'completed' else 130 if outcome['status'] == 'interrupted' else 2
+    except BaseException as error:
+        if is_agy:
+            from work_control.provider_health import observe_acp_failure
+            observe_acp_failure(selected, error, job['packet_id'], root=root)
+        raise
     finally:
         # Never erase the operation/result or transcript. Only revoke this
         # controller's active tool capability after the turn ends.

@@ -449,23 +449,37 @@ class JevDirectorTests(unittest.TestCase):
         retired = {**current, 'profile': 'agy-retired', 'model': 'gemini-3.1-pro-low'}
         routes = {'profiles': {r['profile']: r for r in (current, retired, self.cheap)},
                   'modes': {'review': [{'profile': r['profile']} for r in (current, retired, self.cheap)]}}
-        with (
-            patch.object(router, 'normalize_project', return_value='lupita'),
-            patch.object(router, 'refresh_usage'),
-            patch.object(router, 'load_routing', return_value=routes),
-            patch('work_control.codex_accounts.expand_routing', side_effect=lambda r: r),
-            patch('work_control.agy_models.load_catalog', return_value=[{'id': current['model']}]),
-            patch.object(router, 'load_usage', return_value={'pools': {'antigravity_gemini': {'status': 'green'},
-                                                                    'personal': {'status': 'green'}}}),
-            patch.object(router, 'load_launch', return_value={}),
-            patch.object(router, 'load_resource_config', return_value={'enabled': True}),
-            patch.object(router, 'balance_candidates', side_effect=lambda rows, **kw: (rows, retired)),
-            patch.object(jev_router, '_send_request', return_value=self.answer()) as send,
-        ):
-            result = router.select_route('lupita', 'review', task='ya estas bien?', action='ask')
-        self.assertEqual(result['selected']['model'], current['model'])
-        self.assertNotIn(retired['model'], json.dumps(send.call_args.args[0]))
-        self.assertTrue(routes['profiles']['agy-retired']['enabled'])
+        projects = ('lupita', 'rpminc', 'tcna', 'personal', 'station', 'smurfit')
+        self.config['director_projects'] = list(projects)
+        for project in projects:
+            with (
+                self.subTest(project=project),
+                patch.object(router, 'normalize_project', return_value=project),
+                patch.object(router, 'refresh_usage'),
+                patch.object(router, 'load_routing', return_value=routes),
+                patch('work_control.codex_accounts.expand_routing', side_effect=lambda r: r),
+                patch('work_control.guard_state.shared_root', return_value=self.temp_path),
+                # The old model is still certified here: the fresh catalog, not
+                # the fixture's certificate, must remove it before paid routing.
+                patch('work_control.agy_controlled.require_adapter_ready',
+                      return_value={'models': [current['model'], retired['model']]}) as accepted,
+                patch('work_control.agy_models.load_catalog',
+                      return_value=[{'id': current['model']}]) as catalog,
+                patch.object(router, 'load_usage', return_value={'pools': {'antigravity_gemini': {'status': 'green'},
+                                                                        'personal': {'status': 'green'}}}),
+                patch.object(router, 'load_launch', return_value={}),
+                patch.object(router, 'load_resource_config', return_value={'enabled': True}),
+                patch.object(router, 'balance_candidates', side_effect=lambda rows, **kw: (rows, retired)),
+                patch.object(jev_router, '_send_request', return_value=self.answer()) as send,
+            ):
+                result = router.select_route(project, 'review', task='ya estas bien?', action='ask')
+            self.assertEqual(result['selected']['model'], current['model'])
+            self.assertEqual(result['selection_authority'], 'jev')
+            self.assertNotIn(retired['model'], json.dumps(send.call_args.args[0]))
+            self.assertTrue(routes['profiles']['agy-retired']['enabled'])
+            accepted.assert_called_once_with(root=self.temp_path)
+            catalog.assert_called_once_with(cached_only=False, root=self.temp_path)
+            send.assert_called_once()
 
 
 if __name__ == "__main__":

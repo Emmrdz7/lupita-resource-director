@@ -18,6 +18,12 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="scripts\agy_conversation.py" />
+    <Compile Include="src\work_control\agy_controlled.py" />
+    <Compile Include="templates\project-cli-kit\console\agy_conversation.py" />
+    <Compile Include="templates\project-cli-kit\src\work_control\agy_controlled.py" />
+    <Compile Include="profiles\personal\work_control\agy_controlled.py" />
+    <Compile Include="profiles\station\work_control\agy_controlled.py" />
     <Compile Include="scripts\project_console.py" />
     <Compile Include="scripts\console_input.py" />
     <Compile Include="scripts\project_agent.py" />
@@ -481,6 +487,11 @@
     <Content Include="releases\project-cli-capabilities-3.4.0\manifest.json" />
     <Content Include="releases\project-cli-capabilities-3.4.0\project-cli-capabilities-3.4.0.zip" />
     <Content Include="releases\project-cli-capabilities-3.4.0\project-cli-capabilities-3.4.0.zip.sha256" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="releases\project-cli-capabilities-3.5.0\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.5.0\project-cli-capabilities-3.5.0.zip" />
+    <Content Include="releases\project-cli-capabilities-3.5.0\project-cli-capabilities-3.5.0.zip.sha256" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
 </Project>

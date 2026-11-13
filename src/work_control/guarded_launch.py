@@ -1,4 +1,4 @@
-"""Prepare the owned Codex worker without starting a model or native tool."""
+"""Prepare a preselected worker with controller-owned tools, without dispatch."""
 from __future__ import annotations
 
 import hashlib
@@ -54,7 +54,7 @@ def worker_host() -> Path:
     for candidate in candidates:
         host = candidate.parent if candidate.name == 'guarded_worker.py' else candidate
         if all((host / name).is_file() for name in ('guarded_worker.py', 'guarded_tools.py', 'guarded_command.py',
-                                                   'codex_conversation.py', 'project_agent.py', 'project_console.py', 'console_session.py', 'console_input.py')):
+                                                   'codex_conversation.py', 'agy_conversation.py', 'project_agent.py', 'project_console.py', 'console_session.py', 'console_input.py')):
             return host.resolve()
     raise ConfigError('Controlled worker host unavailable; no native Codex fallback was started')
 
@@ -62,6 +62,9 @@ def worker_host() -> Path:
 def prepare_worker(packet, *, action: str, result_dir: Path, capabilities: dict | None = None,
                    settings: dict | None = None) -> tuple[list[str], str]:
     """Bind a selected packet to one runner; never consult Jev a second time."""
+    if packet.route['selected']['agent'] == 'agy':
+        from .agy_controlled import require_adapter_ready
+        require_adapter_ready(packet.route['selected'])
     host = worker_host()
     settings = load_launch() if settings is None else settings
     final = result_dir / 'final.txt'

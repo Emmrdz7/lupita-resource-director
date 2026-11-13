@@ -24,7 +24,7 @@ class ProjectReleasePackagingTests(unittest.TestCase):
                 archive.extractall(base / 'standalone')
             kit = base / 'standalone' / builder.NAME
             self.assertTrue((kit / 'project-cli-template.pyproj').is_file())
-            for name in ('project_console', 'console_input', 'project_agent', 'codex_conversation',
+            for name in ('project_console', 'console_input', 'project_agent', 'codex_conversation', 'agy_conversation',
                          'console_session', 'guarded_tools', 'guarded_command', 'guarded_worker'):
                 module = kit / 'console' / (name + '.py')
                 self.assertTrue(module.is_file(), name)

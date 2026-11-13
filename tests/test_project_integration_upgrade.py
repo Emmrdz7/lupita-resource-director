@@ -32,7 +32,7 @@ class ProjectIntegrationUpgradeTests(unittest.TestCase):
                      "chat/session-runtime/remote_registry.py"]
         required += ["console/" + name + ".py" for name in (
             "project_console", "console_input", "project_agent", "codex_conversation", "console_session",
-            "guarded_tools", "guarded_command", "guarded_worker")]
+            "guarded_tools", "guarded_command", "guarded_worker", "agy_conversation")]
         entries = []
         for relative in required:
             path = self.kit / relative

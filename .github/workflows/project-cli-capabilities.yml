@@ -11,7 +11,7 @@ on:
       - "tests/test_project_cli_v3.py"
       - "tests/test_jev_release.py"
       - "releases/jev-director-2.0.0/**"
-      - "releases/project-cli-capabilities-3.4.0/**"
+      - "releases/project-cli-capabilities-3.5.0/**"
       - "scripts/*prevention*.py"
       - "scripts/guarded_*.py"
       - "scripts/*console*.py"
@@ -39,11 +39,11 @@ jobs:
           python scripts/sync_console_template.py
           python templates/project-cli-kit/build_kit_manifest.py
           python scripts/build_project_cli_release.py
-          git diff --exit-code -- templates/project-cli-kit/console templates/project-cli-kit/kit-manifest.json releases/project-cli-capabilities-3.4.0
+          git diff --exit-code -- templates/project-cli-kit/console templates/project-cli-kit/kit-manifest.json releases/project-cli-capabilities-3.5.0
       - uses: actions/upload-artifact@v4
         with:
-          name: project-cli-capabilities-3.4.0
-          path: releases/project-cli-capabilities-3.4.0/
+          name: project-cli-capabilities-3.5.0
+          path: releases/project-cli-capabilities-3.5.0/
 
   target-contracts:
     runs-on: windows-latest

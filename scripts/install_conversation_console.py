@@ -11,10 +11,10 @@ import os
 from pathlib import Path
 import sys
 
-from project_console import IDS, no_google, plain, resolve
+from project_console import IDS, require_pool_backends, plain, resolve
 
 FILES=('project_console.py','console_input.py','project_agent.py',
-       'codex_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
+       'codex_conversation.py','agy_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
 
 
 def atomic(path,data):
@@ -29,7 +29,7 @@ def atomic(path,data):
 
 def install(control,project,evidence):
     control=plain(control);evidence=plain(evidence)
-    descriptor,scope,release=resolve(control,project);no_google(control)
+    descriptor,scope,release=resolve(control,project);require_pool_backends(control,release)
     import prompt_toolkit  # Fail before changing a launcher if input support is absent.
     source=Path(__file__).resolve().parent
     files=FILES+tuple(name for name in ('local_supervisor.py',) if (source/name).exists())
@@ -53,7 +53,7 @@ $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 $env:AI_CONTROL_DISABLE_RESOURCE_REFRESH = '1'
-$Host.UI.RawUI.WindowTitle = 'LupItA {project.upper()} | Jev + Codex'
+$Host.UI.RawUI.WindowTitle = 'LupItA {project.upper()} | Jev + pool'
 Set-Location -LiteralPath '{quote(descriptor['root'])}'
 {checks}
 & '{quote(sys.executable)}' -B '{quote(host/'project_console.py')}' --project {project} --control '{quote(control)}'

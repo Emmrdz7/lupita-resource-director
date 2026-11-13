@@ -276,46 +276,15 @@ def build_command_spec(packet: TaskPacket, *, action: str) -> CommandSpec:
         interactive = False
 
     elif agent == "agy":
-        execution_mode = str(selected.get("execution_mode") or "plan")
-        agy_agent = str(selected.get("agy_agent") or "").strip()
-        if action_name == "ask" or headless_worker:
-            worker_mode = "plan" if action_name == "ask" else execution_mode
-            command = [
-                "agy",
-                "-p",
-                _local_packet_prompt(packet),
-                "--model",
-                model,
-                "--effort",
-                effort,
-                "--mode",
-                worker_mode,
-                "--output-format",
-                "json",
-            ]
-            if agy_agent:
-                command += ["--agent", agy_agent]
-            command += ["--sandbox"]
-            timeout_seconds = int(load_launch().get("headless_timeout_seconds", 1200))
-            command += ["--print-timeout", f"{timeout_seconds}s"]
-            if packet.mode == "meeting":
-                command += ["--json-schema", str(_schema_path("meeting-response.json"))]
-        else:
-            command = [
-                "agy",
-                "-i",
-                _local_packet_prompt(packet),
-                "--model",
-                model,
-                "--effort",
-                effort,
-                "--mode",
-                execution_mode,
-                "--sandbox",
-            ]
-            if agy_agent:
-                command += ["--agent", agy_agent]
-            interactive = True
+        # Same owned executor as Codex; AGY has no native execution branch.
+        from .agy_controlled import require_adapter_ready
+        from .guarded_launch import prepare_worker
+        require_adapter_ready(selected)
+        command, final_path = prepare_worker(packet, action=action_name, result_dir=result_dir,
+                                             settings=load_launch())
+        final_output_path = Path(final_path)
+        stdin_text = packet.text
+        interactive = False
 
     elif agent == "vendor-api":
         # This backend only produces bounded answers from the supplied packet.

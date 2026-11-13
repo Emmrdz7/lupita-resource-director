@@ -1,4 +1,4 @@
-"""Project-owned local console using the sealed Director, never an AGY gateway.
+"""Project-owned local console using the sealed Director and controlled adapters.
 
 No provider is contacted at startup or by local slash commands. Each human
 request has one durable identity and one worker attempt; interrupted requests
@@ -95,10 +95,22 @@ def configure(descriptor, release):
     module(release, 'config').PROJECT_ALIASES = {descriptor['id']: descriptor['id']}
 
 
-def no_google(control):
+def require_pool_backends(control, release=None):
+    """Report AGY eligibility; its absence must not disable other resources."""
     config = json.loads((Path(control) / 'config/resource-balancer.json').read_text(encoding='utf-8-sig'))
-    if 'agy' not in {str(value).lower() for value in config.get('disabled_agents', [])}:
-        raise ValueError('AGY must be explicitly disabled before using this console')
+    if 'agy' in {str(value).lower() for value in config.get('disabled_agents', [])}:
+        return {'agy':'disabled'}
+    if release is None:
+        raise ValueError('AGY requires a verified release and controlled adapter before dispatch')
+    try:
+        module(release, 'agy_controlled').require_adapter_ready(root=Path(control))
+    except (RuntimeError, ImportError, OSError, ValueError, TypeError, KeyError) as error:
+        return {'agy':'unavailable','reason':type(error).__name__}
+    return {'agy':'ready'}
+
+
+# Compatibility for existing callers; dispatch still verifies each selected adapter.
+no_google = require_pool_backends
 
 
 def append(history, value):
@@ -179,7 +191,9 @@ def cached_panel(descriptor, release):
     project = descriptor['id']
     menu = module(release, 'resource_menu')
     report = menu.resource_report(project)
-    print('\nPOOL ' + project.upper() + ' · CACHÉ · SIN GOOGLE/AGY', flush=True)
+    agy_models = {model for pool,details in report.get('pools', {}).items()
+                  if pool in {'antigravity_gemini','antigravity_claude_gpt'} for model in details.get('models', {})}
+    print('\nPOOL ' + project.upper() + ' · CACHÉ · AGY: ' + str(len(agy_models)) + ' modelos elegibles', flush=True)
     for pool, details in report.get('pools', {}).items():
         print(str(pool) + ': bolsa restante ' + str(details.get('remaining_percent', 'no informado'))
               + '% compartida | modelos ' + str(len(details.get('models', {}))))
@@ -214,7 +228,7 @@ def console_lock(folder):
 
 def worker(control, project, identity, task_file):
     descriptor, scope, release = resolve(control, project)
-    no_google(control)
+    require_pool_backends(control, release)
     configure(descriptor, release)
     expected = scope / 'runtime/recovery-console/requests' / identity / 'task.txt'
     if not re.fullmatch(r'[a-f0-9]{32}', identity) or plain(task_file) != expected:
@@ -279,7 +293,7 @@ def stop_owned_child(child):
 
 
 def submit(descriptor, scope, release, text, *, runner=subprocess.Popen, verbose=False):
-    no_google(descriptor['control_root_ref'])
+    require_pool_backends(descriptor['control_root_ref'], release)
     folder = scope / 'runtime/recovery-console'
     identity = uuid.uuid4().hex
     request = folder / 'requests' / identity
@@ -345,7 +359,7 @@ def submit(descriptor, scope, release, text, *, runner=subprocess.Popen, verbose
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='LupItA project console without an AGY gateway')
+    parser = argparse.ArgumentParser(description='LupItA project console with controlled resource adapters')
     parser.add_argument('--control', type=Path, default=Path('C:/AI-Control'))
     parser.add_argument('--project', choices=sorted(IDS), required=True)
     parser.add_argument('--worker', action='store_true')
@@ -354,11 +368,13 @@ def main(argv=None):
     if args.worker:
         return worker(args.control, args.project, args.request_id or '', args.task_file or '')
     descriptor, scope, release = resolve(args.control, args.project)
-    no_google(args.control)
+    pool_backends = require_pool_backends(args.control, release)
     configure(descriptor, release)
     folder = scope / 'runtime/recovery-console'
     with console_lock(folder):
         print('LupItA ' + descriptor['id'].upper() + ' · listo', flush=True)
+        if pool_backends['agy']=='unavailable':
+            print('AGY no disponible; Jev conserva los otros recursos habilitados.',flush=True)
         print('Pregunta, conversa o pide una tarea. Enter: enviar · Alt+Enter: salto · /help',flush=True)
         editor = build_editor(folder / 'input-history')
         verbose = False

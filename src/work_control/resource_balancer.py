@@ -1522,6 +1522,29 @@ def balance_candidates(
 def _extract_usage_metadata(agent: str, stdout: str) -> dict[str, Any]:
     if not stdout.strip():
         return {}
+    if agent == "agy":
+        from .execution_feedback import normalize_usage
+        events = []
+        for line in stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(event, dict) and event.get('type') == 'turn.completed':
+                events.append(event)
+        if events:
+            ids = [event.get('turn_id') for event in events]
+            if len(events) > 1 and (not all(isinstance(value, str) and value for value in ids)
+                                    or len(set(ids)) != len(ids)):
+                return {}
+            try:
+                counters = [normalize_usage(event.get('usage')) for event in events]
+            except ValueError:
+                return {}
+            if not all(counters) or any(set(row) != set(counters[0]) for row in counters):
+                return {}
+            return {'tokens': {key: sum(row[key] for row in counters) for key in counters[0]},
+                    'source': 'agy.turn.completed'}
     if agent == "codex":
         # codex exec --json emits JSONL, not one JSON object. Only the
         # terminal usage event is authoritative; tool text is not accounting.
@@ -1546,7 +1569,12 @@ def _extract_usage_metadata(agent: str, stdout: str) -> dict[str, Any]:
     if agent == "agy" and isinstance(payload, dict):
         usage = payload.get("usage")
         if isinstance(usage, dict):
-            return {"tokens": usage}
+            from .execution_feedback import normalize_usage
+            try:
+                measured = normalize_usage(usage)
+            except ValueError:
+                return {}
+            return {"tokens": measured} if measured else {}
 
     found: dict[str, Any] = {}
 

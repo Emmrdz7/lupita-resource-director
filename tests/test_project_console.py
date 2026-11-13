@@ -45,6 +45,31 @@ class ProjectConsoleTests(unittest.TestCase):
         (self.control / 'config/resource-balancer.json').write_text('{}')
         with self.assertRaises(ValueError): console.no_google(self.control)
 
+    def test_enabled_agy_requires_verified_local_adapter_without_starting_provider(self):
+        (self.control / 'config/resource-balancer.json').write_text('{}')
+        calls = []
+        checker = SimpleNamespace(require_adapter_ready=lambda **kw: calls.append(kw))
+        with patch.object(console, 'module', return_value=checker) as load:
+            console.require_pool_backends(self.control, self.release)
+        load.assert_called_once_with(self.release, 'agy_controlled')
+        self.assertEqual(calls, [{'root': self.control}])
+
+    def test_invalid_agy_adapter_does_not_disable_console_or_other_resources(self):
+        (self.control / 'config/resource-balancer.json').write_text('{}')
+        checker = SimpleNamespace(require_adapter_ready=lambda **kw: (_ for _ in ()).throw(ValueError('invalid certificate')))
+        with patch.object(console, 'module', return_value=checker):
+            status=console.require_pool_backends(self.control, self.release)
+        self.assertEqual(status['agy'],'unavailable')
+        self.assertEqual(status['reason'],'ValueError')
+
+    def test_panel_reports_agy_from_local_eligible_models_not_obsolete_disabled_label(self):
+        report={'pools':{'antigravity_gemini':{'models':{'gemini-fixture-low':[]}}},'bridges':{}}
+        output=io.StringIO()
+        with patch.object(console,'module',return_value=SimpleNamespace(resource_report=lambda project:report)), contextlib.redirect_stdout(output):
+            console.cached_panel(self.descriptor,self.release)
+        self.assertIn('AGY: 1 modelos elegibles',output.getvalue())
+        self.assertNotIn('SIN GOOGLE',output.getvalue())
+
     def test_context_is_own_reference_and_never_reopens_raw_source(self):
         raw_source = self.base / 'raw-secret-transcript'
         raw_source.write_text('DO_NOT_OPEN_RAW')

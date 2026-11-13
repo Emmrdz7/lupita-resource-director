@@ -26,7 +26,7 @@ def sha256(path: Path) -> str:
 
 def build() -> dict:
     required_console = ("project_console.py", "project_agent.py", "console_input.py",
-                        "codex_conversation.py", "console_session.py", "guarded_tools.py", "guarded_command.py", "guarded_worker.py")
+                        "codex_conversation.py", "agy_conversation.py", "console_session.py", "guarded_tools.py", "guarded_command.py", "guarded_worker.py")
     for name in required_console:
         if not (ROOT / "console" / name).is_file():
             raise FileNotFoundError("Protected console module missing: " + name)
@@ -43,8 +43,8 @@ def build() -> dict:
         files.append({"path": relative, "sha256": sha256(path)})
     return {
         "schema": 1,
-        "template_version": "3.4.0",
-        "base_release": "project-cli-capabilities-3.4.0",
+        "template_version": "3.5.0",
+        "base_release": "project-cli-capabilities-3.5.0",
         "native_execution_guard_required": True,
         "default_frontend": "guarded-conversation",
         "native_agy_gateway": False,

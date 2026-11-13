@@ -17,6 +17,8 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="console\agy_conversation.py" />
+    <Compile Include="src\work_control\agy_controlled.py" />
     <Compile Include="src\work_control\guard_state.py" />
     <Compile Include="src\work_control\execution_guard.py" />
     <Compile Include="src\work_control\guarded_launch.py" />
