@@ -158,10 +158,11 @@ class GuardedToolsTests(unittest.TestCase):
         command=server_command('native.exe',self.home,self.path)
         options=[command[i+1] for i,value in enumerate(command[:-1]) if value=='-c']
         self.assertIn('mcp_servers.foreign.enabled=false',options)
-        self.assertIn('mcp_servers.lupita_guarded.enabled_tools=["run_command"]',options)
+        self.assertIn('mcp_servers.lupita_guarded.enabled_tools=["run_command", "view_image", "video_info", "video_frames"]',options)
         self.assertIn('mcp_servers.lupita_guarded.default_tools_approval_mode="prompt"',options)
         self.assertEqual([value for value in options if value.endswith('="approve"')],
-            ['mcp_servers.lupita_guarded.tools.run_command.approval_mode="approve"'])
+            ['mcp_servers.lupita_guarded.tools.'+name+'.approval_mode="approve"'
+             for name in ('run_command','view_image','video_info','video_frames')])
         self.assertIn('approval_policy="on-request"',options)
         self.assertNotIn('approval_policy="never"',options)
         self.assertFalse(any('approval_mode=' in value for value in server_command('native.exe',self.home)))

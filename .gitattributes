@@ -33,3 +33,6 @@
 /releases/project-cli-capabilities-3.7.0/** -text
 /scripts/native_gateway_hook.py -text
 /scripts/native_gateway_launcher.py -text
+
+/scripts/guarded_media.py -text
+/releases/project-cli-capabilities-3.7.1/** -text

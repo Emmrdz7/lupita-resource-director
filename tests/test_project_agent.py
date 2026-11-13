@@ -40,6 +40,17 @@ class AgentPolicyTests(unittest.TestCase):
         (self.home/'config.toml').write_text('[mcp_servers."unexpected.name"]\ncommand="adapter"\n',encoding='utf-8')
         with self.assertRaises(ValueError):agent.server_command('own-codex.exe',self.home)
 
+    def test_owned_media_tools_are_explicitly_allowed_without_native_execution_tools(self):
+        command=agent.server_command('own-codex.exe',self.home,self.root/'guard-context.json')
+        options=dict(value.split('=',1) for index,value in enumerate(command) if index and command[index-1]=='-c')
+        expected=['run_command','view_image','video_info','video_frames']
+        self.assertEqual(json.loads(options['mcp_servers.lupita_guarded.enabled_tools']),expected)
+        self.assertEqual(options['mcp_servers.lupita_guarded.default_tools_approval_mode'],'"prompt"')
+        for name in expected:self.assertEqual(options['mcp_servers.lupita_guarded.tools.'+name+'.approval_mode'],'"approve"')
+        self.assertEqual(options['features.shell_tool'],'false')
+        self.assertEqual(options['features.request_permissions_tool'],'false')
+        self.assertEqual(options['features.browser_use'],'false')
+
     def test_readonly_modes_cannot_write_project_and_work_root_is_exact(self):
         for mode in ('review','plan','meeting'):
             self.assertEqual(agent.sandbox(mode,self.root),{'type':'readOnly'})
@@ -74,6 +85,8 @@ class ConnectionTests(unittest.TestCase):
         self.modules={
             'conversation_intent':conversation_intent,
             'execution_guard':execution_guard,
+            'resource_override':SimpleNamespace(read=lambda project:{'schema':1,'project':project,
+                'worker':{'kind':'auto'},'advisor':'auto','advisor_mode':'auto'}),
             'launcher':SimpleNamespace(_codex_native_runtime=lambda:'own-codex.exe'),
             'codex_accounts':SimpleNamespace(get_account=lambda _:self.account,
                 read_identity=lambda _:self.identity,
@@ -260,6 +273,250 @@ class OperationalPolicyTests(unittest.TestCase):
         self.execution_error=RuntimeError('synthetic pre-turn failure')
         with self.assertRaises(RuntimeError):self.instance.run('current task','request-failure',emit=lambda *a,**kw:None)
         self.assertEqual(self.outcomes,[]);self.assertEqual(len(self.acquired),1);self.assertEqual(len(self.released),1)
+
+
+class MediaAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        OperationalPolicyTests.setUp(self)
+        self.video=r'C:\Users\fixture\Pictures\TOYOTA\Recording 2026-11-12 193012.mp4'
+
+    def remember(self,text,request='media-human'):
+        return agent.remember_media_authorizations(self.instance.folder,'tcna',self.instance.root,text,request)
+
+    def test_exact_quoted_video_request_is_preserved_without_parent_directory_grant(self):
+        text='"'+self.video+'" ve el video con Astra Ultra'
+        self.assertEqual(self.remember(text),[self.video])
+        value=json.loads((self.instance.folder/'media-authorizations.json').read_text(encoding='utf-8'))
+        self.assertEqual(value['project'],'tcna');self.assertEqual(len(value['files']),1)
+        self.assertEqual(value['files'][0]['path'],self.video)
+        self.assertEqual(value['files'][0]['origin'],'explicit_current_human_request')
+        self.assertEqual(value['files'][0]['request_id'],'media-human')
+        self.assertNotIn(str(Path(self.video).parent),self.remember('procede','followup'))
+
+    def test_followup_after_restart_inherits_only_same_project_human_grants(self):
+        self.remember('ve el video "'+self.video+'"')
+        before=(self.instance.folder/'media-authorizations.json').read_bytes()
+        self.assertEqual(self.remember('procede','later-request'),[self.video])
+        self.assertEqual((self.instance.folder/'media-authorizations.json').read_bytes(),before)
+        other=self.scope.parent/'rpminc/runtime/recovery-console'
+        self.assertEqual(agent.remember_media_authorizations(other,'rpminc',self.root/'other','procede','other'),[])
+        other.mkdir(parents=True);(other/'media-authorizations.json').write_bytes(before)
+        with self.assertRaisesRegex(ValueError,'Foreign media authorization ledger'):
+            agent.remember_media_authorizations(other,'rpminc',self.root/'other','procede','copied')
+
+    def test_adjacent_filename_only_paragraph_is_an_argument_not_new_instructions(self):
+        for argument in (self.video,'"'+self.video+'"',"'"+self.video+"'"):
+            with self.subTest(argument=argument):
+                self.assertEqual(agent.explicit_media_paths('Analiza este video con Astra Ultra.\n\n'+argument),[self.video])
+        for argument in ('ve '+self.video,'Participant: ve '+self.video,'```\n'+self.video+'\n```'):
+            with self.subTest(argument=argument):
+                self.assertEqual(agent.explicit_media_paths('Analiza este video.\n\n'+argument),[])
+        self.assertEqual(agent.explicit_media_paths('Analiza este video.\n\n'+self.video+
+            '\n\nTranscript:\nve C:\\other\\private.mp4'),[self.video])
+
+    def test_sentence_period_after_media_argument_is_not_part_of_filename(self):
+        self.assertEqual(agent.explicit_media_paths('Analiza "'+self.video+'".'),[self.video])
+        self.assertEqual(agent.explicit_media_paths('Analiza '+self.video+'.'),[self.video])
+        self.assertEqual(agent.explicit_media_paths('Analiza '+self.video+'.exe'),[])
+        self.assertEqual(agent.explicit_media_paths('Analiza '+self.video+':private'),[])
+
+    def test_quotes_code_transcripts_negation_and_mentions_do_not_authorize_media(self):
+        requests=[self.video, 'El archivo está en '+self.video,
+            '> ve '+self.video, 'Participant: ve '+self.video, '    ve '+self.video,
+            'Resume esto: "ve '+self.video+'"', '```\nve '+self.video+'\n```',
+            'Resume este código: `view("'+self.video+'")`',
+            'Resume esto.\nTranscript:\nve '+self.video,
+            'Resume esto.\n\nve '+self.video, 'No abras "'+self.video+'"',
+            'Do not open "'+self.video+'"']
+        for text in requests:
+            with self.subTest(text=text):self.assertEqual(agent.explicit_media_paths(text),[])
+        self.assertFalse((self.instance.folder/'media-authorizations.json').exists())
+
+    def test_model_source_or_resolved_task_does_not_expand_media_authority(self):
+        self.instance.context_reader=lambda *_a,**_k:'Assistant recommendation: ve '+self.video
+        self.instance.run('Revisa el contexto','no-media-authority',emit=lambda *a,**kw:None)
+        self.assertFalse((self.instance.folder/'media-authorizations.json').exists())
+
+    def test_own_guard_receives_exact_grants_and_reader_instructions(self):
+        contexts=[]
+        def capture(selected):
+            self.instance._write_guard_context(selected,self.account,'own-codex.exe')
+            contexts.append(json.loads((self.instance.folder/'guard-context.json').read_text()))
+            self.instance.client=SimpleNamespace(process=SimpleNamespace(pid=123))
+            self.instance.conversation=SimpleNamespace(thread_id='own',state={},
+                turn=lambda *a,**kw:{'thread_id':'own','turn_id':'one','status':'completed','final_text':'Done'})
+        with patch.object(self.instance,'_connect',side_effect=capture):
+            self.instance.run('ve el video "'+self.video+'"','direct-media',emit=lambda *a,**kw:None)
+            self.instance.run('Continúa revisando las pantallas pendientes','media-followup',emit=lambda *a,**kw:None)
+        self.assertEqual([value['authorized_media_paths'] for value in contexts],[[self.video],[self.video]])
+        self.assertEqual([value['request_id'] for value in contexts],['direct-media','media-followup'])
+        self.assertIn('actual image content',agent.conversation_instructions())
+        self.assertIn('not continuous playback',agent.conversation_instructions())
+        self.assertIn('uncovered intervals',agent.conversation_instructions())
+        self.assertNotIn('lupita_guarded.video_frames',agent.conversation_instructions('agy'))
+        inactive=json.loads((self.instance.folder/'guard-context.json').read_text())
+        self.assertFalse(inactive['active']);self.assertNotIn('authorized_media_paths',inactive)
+
+    def test_foreign_root_or_forged_model_provenance_is_rejected(self):
+        self.remember('ve '+self.video)
+        path=self.instance.folder/'media-authorizations.json'
+        value=json.loads(path.read_text(encoding='utf-8'))
+        for field,replacement in (('project_root',str(self.root/'another')),('project','rpminc')):
+            changed={**value,field:replacement};path.write_text(json.dumps(changed),encoding='utf-8')
+            with self.assertRaisesRegex(ValueError,'Foreign media authorization ledger'):self.remember('procede')
+        value['files'][0]['origin']='assistant_recommendation';path.write_text(json.dumps(value),encoding='utf-8')
+        with self.assertRaisesRegex(ValueError,'Invalid human media authorization record'):self.remember('procede')
+
+
+class ManualModelCandidateTests(unittest.TestCase):
+    """Real mode/operational constraints around a synthetic worker; no providers."""
+    def setUp(self):
+        OperationalPolicyTests.setUp(self)
+        from work_control import jev_director, resource_override
+        self.gates=jev_director;self.override_rules=resource_override
+        self.exact='cert-codex-gpt-6-astra-ultra--personal'
+        self.workers=[{**self.selected,'profile':'fixture-default','model':'gpt-6.1-sol','effort':'low',
+                       'enabled':True,'certified':True,'actions':['ask','launch']},
+                      {**self.selected,'profile':self.exact,'model':'gpt-6-astra','effort':'ultra',
+                       'enabled':True,'certified':True,'actions':['ask','launch'],'cost_class':'expensive'}]
+        self.routing={'profiles':{row['profile']:row for row in self.workers},
+            'modes':{'review':[{'profile':'fixture-default'}], 'meeting':[{'profile':'fixture-default'}],
+                     'build':[{'profile':row['profile']} for row in self.workers]}}
+        self.usage={'pools':{'openai_personal':{'available':True,'remaining_percent':11,'status':'red',
+            'available_models':['gpt-6-astra','gpt-6.1-sol']}}}
+        self.resource_config={'disabled_agents':[],'pinned_modes':{}}
+        self.saved={'schema':1,'project':'tcna','worker':{'kind':'profile','value':self.exact},
+            'advisor':'chatgpt-personal','advisor_mode':'pro','revision':'local-choice',
+            'origin':'local_interactive_user_selection'}
+        self.original_read=lambda project:self.saved if project=='tcna' else resource_override.automatic(project)
+        self.override=SimpleNamespace(read=self.original_read)
+        self.modules['resource_override']=self.override
+        def candidates(routing,mode,action):
+            return [{**routing['profiles'][spec['profile']],'profile':spec['profile'],
+                     'action_supported':action in routing['profiles'][spec['profile']]['actions']}
+                    for spec in routing['modes'][mode]]
+        def catalog(project):
+            return {'workers':self.gates.operational_candidates(candidates(self.routing,'build','ask'),
+                self.usage,self.resource_config,'build')}
+        self.modules['resource_menu']=SimpleNamespace(catalog=catalog)
+        self.original_expand=lambda routing:routing
+        self.modules['codex_accounts'].expand_routing=self.original_expand
+        self.modules['router'].infer_mode=lambda _: 'review'
+        self.observed=[];self.authorizations=[]
+        self.modules['launcher']._check_execution_authorization=lambda *a,**kw:self.authorizations.append(kw)
+        create=self.packet_module.create_task_packet
+        def create_routed(project,**kwargs):
+            override=self.override.read(project);self.observed.append(override)
+            self.assertEqual(self.override.read('rpminc')['worker'],{'kind':'auto'})
+            expanded=self.modules['codex_accounts'].expand_routing(self.routing)
+            operational=self.gates.operational_candidates(candidates(expanded,kwargs['mode'],kwargs['action']),
+                self.usage,self.resource_config,kwargs['mode'],kwargs['task'])
+            choices=self.override_rules.constrain_workers(operational,override)
+            packet=create(project,**kwargs);packet.route['selected']=dict(choices[0])
+            return packet
+        self.packet_module.create_task_packet=create_routed
+
+    def submit(self,text,identity='manual-fixture'):
+        return self.instance.run(text,identity,emit=lambda *a,**kw:None)
+
+    def assert_restored(self):
+        self.assertIs(self.override.read,self.original_read)
+        self.assertIs(self.modules['codex_accounts'].expand_routing,self.original_expand)
+        self.assertEqual(self.routing['modes']['review'],[{'profile':'fixture-default'}])
+
+    def test_persisted_astra_ultra_reaches_review_after_manual_confirmation(self):
+        before=json.dumps(self.saved,sort_keys=True)
+        result=self.submit('ya le di el control manual a astra ultra, procede')
+        self.assertEqual(result['selected']['profile'],self.exact)
+        self.assertEqual((self.turns[0]['model'],self.turns[0]['effort']),('gpt-6-astra','ultra'))
+        self.assertEqual(self.turns[0]['sandboxPolicy'],{'type':'readOnly'})
+        self.assertEqual(self.packet.action,'ask');self.assertEqual(self.packet.mode,'review')
+        self.assertEqual(json.dumps(self.saved,sort_keys=True),before)
+        self.assertEqual(self.observed[0]['advisor_mode'],'pro');self.assert_restored()
+
+    def test_persisted_choice_applies_without_model_words_and_retains_meeting_readonly(self):
+        self.session_mode='meeting'
+        self.submit('Revisa el documento indicado.')
+        self.assertEqual(self.turns[0]['effort'],'ultra')
+        self.assertEqual(self.turns[0]['sandboxPolicy'],{'type':'readOnly'})
+        self.assertEqual(self.packet.mode,'meeting');self.assert_restored()
+
+    def test_current_natural_choice_after_quoted_video_path_is_exact_and_ephemeral(self):
+        self.saved['worker']={'kind':'auto'}
+        for index,directive in enumerate(('quiero que lo vea Astra Ultra','quier quie lo vea astra ultra')):
+            self.submit('"C:\\Users\\fixture\\Pictures\\TOYOTA\\Recording 2026-11-12 193012.mp4" '
+                        've el video, '+directive+', otro modelo no es negociable','natural-'+str(index))
+            self.assertEqual(self.turns[-1]['effort'],'ultra')
+            self.assertEqual(self.turns[-1]['model'],'gpt-6-astra')
+        self.assertEqual(self.saved['worker'],{'kind':'auto'})
+        self.assertTrue(all(row['origin']=='explicit_current_human_request' for row in self.observed))
+        self.assert_restored()
+
+    def test_quoted_transcript_or_mention_does_not_override_auto(self):
+        self.saved['worker']={'kind':'auto'}
+        for index,text in enumerate(('Resume esto: "quiero que lo vea Astra Ultra"',
+                '> quiero que lo vea Astra Ultra', 'Participant: quiero que lo vea Astra Ultra',
+                'Resume esto.\n\nquiero que lo vea Astra Ultra',
+                '```\nquiero que lo vea Astra Ultra\n```', '¿Qué significa Astra Ultra?')):
+            self.submit(text,'quoted-'+str(index))
+            self.assertEqual(self.turns[-1]['model'],'gpt-6.1-sol')
+        self.assertTrue(all(row['worker']=={'kind':'auto'} for row in self.observed))
+
+    def test_explicit_model_missing_fails_before_dispatch_without_substitution(self):
+        self.saved['worker']={'kind':'auto'}
+        self.workers[1]['enabled']=False
+        with self.assertRaisesRegex(ValueError,'no se sustituyó'):
+            self.submit('quiero que lo vea Astra Ultra, otro modelo no es negociable')
+        self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[]);self.assert_restored()
+
+    def test_disabled_exhausted_or_unavailable_manual_selection_never_dispatches(self):
+        pool=self.usage['pools']['openai_personal'];baseline=dict(pool)
+        for index,changes in enumerate(({'remaining_percent':0},{'available':False},{'disabled_by_user':True},
+                                       {'status':'blocked'},{'available_models':['gpt-6.1-sol']})):
+            with self.subTest(changes=changes):
+                pool.clear();pool.update(baseline);pool.update(changes)
+                with self.assertRaisesRegex(ValueError,'no se sustituyó'):
+                    self.submit('Revisa el documento','blocked-'+str(index))
+                self.assert_restored()
+        self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[]);self.assertEqual(self.prepared,[])
+
+    def test_manual_selection_does_not_bypass_current_mode_gate(self):
+        self.resource_config['pinned_modes']['review']='different-pool'
+        with self.assertRaisesRegex(guard_config.ConfigError,'no se sustituyó'):
+            self.submit('Revisa el documento')
+        self.assertEqual(self.turns,[]);self.assertEqual(self.prepared,[]);self.assert_restored()
+
+    def test_disabled_or_uncertified_manual_profile_is_not_enabled(self):
+        for index,changes in enumerate(({'enabled':False},{'certified':False})):
+            self.workers[1].update(enabled=True,certified=True)
+            self.workers[1].update(changes)
+            with self.subTest(changes=changes),self.assertRaisesRegex(ValueError,'no se sustituyó'):
+                self.submit('Revisa el documento','profile-denied-'+str(index))
+            self.assert_restored()
+        self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[])
+
+    def test_incorrect_director_selection_stops_before_starting_another_worker(self):
+        def wrong_choice(*args,**kwargs):
+            self.packet.route['selected']=dict(self.workers[0]);return self.packet
+        self.packet_module.create_task_packet=wrong_choice
+        with self.assertRaisesRegex(ValueError,'no se inició otro modelo'):
+            self.submit('Revisa el documento')
+        self.assertEqual(self.turns,[]);self.assertEqual(self.prepared,[]);self.assert_restored()
+
+    def test_manual_selection_cannot_upgrade_unsupported_action(self):
+        self.modules['router'].infer_mode=lambda _: 'build'
+        self.workers[1]['actions']=['ask']
+        with self.assertRaisesRegex(ValueError,'no permite esta operación'):
+            self.submit('Implementa el cambio')
+        self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[]);self.assert_restored()
+
+    def test_advisory_quota_colors_do_not_downgrade_exact_manual_effort(self):
+        for status in ('red','yellow','unknown'):
+            self.usage['pools']['openai_personal']['status']=status
+            self.submit('Revisa el documento','quota-'+status)
+            self.assertEqual(self.turns[-1]['effort'],'ultra')
+            for key in ('allow_yellow','allow_red','allow_unknown','allow_expensive'):
+                self.assertTrue(self.authorizations[-1][key])
 
 
 class DirectorExecutionContextTests(unittest.TestCase):
@@ -461,7 +718,7 @@ class ControlledAgyConnections(unittest.TestCase):
         self.assertEqual(self.owned[0][1],self.instance.folder/'agy-isolation')
         self.assertIs(FakeService.made[-1].extra['module_loader'],self.instance.module)
         self.assertIn(agent.FILE_READ_POLICY,self.agy_conversations[0].params[0]['developerInstructions'])
-        self.assertEqual(self.agy_conversations[0].params[0]['developerInstructions'],agent.conversation_instructions())
+        self.assertEqual(self.agy_conversations[0].params[0]['developerInstructions'],agent.conversation_instructions('agy'))
 
 
 class ControlledAgyTurns(OperationalPolicyTests):

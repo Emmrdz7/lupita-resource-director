@@ -18,6 +18,7 @@ import uuid
 from functools import lru_cache
 
 from codex_conversation import Client
+from guarded_media import MEDIA_TOOLS, inspect_media, validate_arguments
 
 TOOL = {'name':'run_command','description':
     'Run one authorized PowerShell command through the project controller. '
@@ -325,6 +326,50 @@ class GuardedTools:
     def close(self):
         if self.client:self.client.close()
 
+    def media(self, name, arguments, *, call_id):
+        """Read visual evidence under the current guard, without a provider turn.
+
+        Repeated image reads are safe. They do not claim/replay a command or lift
+        a workflow hold, and never turn a failed/uncertain task into a retry.
+        """
+        validate_arguments(name, arguments)
+        if type(call_id) not in (str,int) or (isinstance(call_id,str) and not 0<len(call_id)<=200):
+            raise ValueError('A bounded stable MCP call identity is required')
+        context,load=self.context()
+        request=context.get('request_id')
+        workflow=context.get('workflow_id')
+        if (not isinstance(request,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,159}',request)
+                or not isinstance(workflow,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,159}',workflow)):
+            raise ValueError('Invalid controller request identity')
+        guard=load('execution_guard')
+        identity=(context['project'],context['project_root'],request,workflow,context['selected'])
+        def recheck():
+            current,_=self.context()
+            if (current['project'],current['project_root'],current.get('request_id'),
+                    current.get('workflow_id'),current.get('selected'))!=identity:
+                raise ValueError('Controller media request changed; evidence was not delivered')
+            if current.get('authorized_media_paths',[])!=context.get('authorized_media_paths',[]):
+                raise ValueError('Controller media authorization changed; evidence was not delivered')
+            guard.require_dispatch(context['project'],workflow,selected=context['selected'],root=context['control_root'])
+        operation='media-'+hashlib.sha256(json.dumps([request,type(call_id).__name__,call_id]).encode()).hexdigest()
+        receipt={'operation_id':operation,'request_id':request,'workflow_id':workflow,
+                 'project':context['project'],'tool':name,'read_only':True,'provider_turn_started':False,
+                 'arguments_sha256':hashlib.sha256(json.dumps(arguments,sort_keys=True).encode()).hexdigest(),
+                 'state':'not_delivered'}
+        log=self.path.parent/'requests'/request/'guarded-media.jsonl'
+        try:
+            recheck()
+            result,evidence=inspect_media(context,name,arguments,recheck=recheck)
+            receipt.update(evidence,state='returned_to_transport')
+            return result
+        except Exception:
+            receipt['state']='not_delivered'
+            raise
+        finally:
+            log.parent.mkdir(parents=True,exist_ok=True)
+            with log.open('a',encoding='utf-8') as f:
+                f.write(json.dumps(receipt,ensure_ascii=False)+'\n');f.flush();os.fsync(f.fileno())
+
 
 def serve(context_path, source=sys.stdin, destination=sys.stdout):
     executor=GuardedTools(context_path)
@@ -340,16 +385,23 @@ def serve(context_path, source=sys.stdin, destination=sys.stdout):
                     result={'protocolVersion':version,'capabilities':{'tools':{}},
                             'serverInfo':{'name':'lupita-guarded-executor','version':'1.0.0'}}
                 elif method=='ping':result={}
-                elif method=='tools/list':result={'tools':[TOOL]}
+                elif method=='tools/list':result={'tools':[TOOL,*MEDIA_TOOLS]}
                 elif method=='tools/call':
                     args=request.get('params') or {}
-                    if args.get('name')!='run_command':raise ValueError('Unknown controlled tool')
+                    name=args.get('name')
+                    if name not in {'run_command',*(tool['name'] for tool in MEDIA_TOOLS)}:
+                        raise ValueError('Unknown controlled tool')
                     try:
-                        value=executor.execute(args.get('arguments',{}),call_id=identity)
-                        result={'content':[{'type':'text','text':json.dumps(value,ensure_ascii=False)}],
-                                'isError':value['exit_code']!=0 or value['state']=='failed'}
+                        if name=='run_command':
+                            value=executor.execute(args.get('arguments',{}),call_id=identity)
+                            result={'content':[{'type':'text','text':json.dumps(value,ensure_ascii=False)}],
+                                    'isError':value['exit_code']!=0 or value['state']=='failed'}
+                        else:result=executor.media(name,args.get('arguments',{}),call_id=identity)
                     except Exception as error:
-                        result={'content':[{'type':'text','text':str(error)[:1500]}],'isError':True}
+                        # OS/decoder errors can include paths or diagnostic data.
+                        # Expose only our bounded validation reason for media.
+                        message=str(error)[:1500] if name=='run_command' or isinstance(error,ValueError) else 'Controlled media read was blocked; inspect the local receipt.'
+                        result={'content':[{'type':'text','text':message}],'isError':True}
                 else:
                     raise ValueError('Unsupported MCP method')
                 response={'jsonrpc':'2.0','id':identity,'result':result}

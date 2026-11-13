@@ -58,7 +58,7 @@ def install(control,evidence):
     editor_data=(ROOT/'scripts/console_input.py').read_bytes()
     digest=hashlib.sha256(host_data).hexdigest()
     editor_digest=hashlib.sha256(editor_data).hexdigest()
-    names=('project_agent.py','codex_conversation.py','agy_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
+    names=('project_agent.py','codex_conversation.py','agy_conversation.py','console_session.py','guarded_tools.py','guarded_media.py','guarded_command.py','guarded_worker.py')
     names+=tuple(name for name in ('local_supervisor.py',) if (ROOT/'scripts'/name).exists())
     extra={name:(ROOT/'scripts'/name).read_bytes() for name in names}
     identity=hashlib.sha256(host_data+editor_data+b''.join(extra.values())).hexdigest()
