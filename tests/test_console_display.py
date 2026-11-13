@@ -6,8 +6,11 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
+
+from wcwidth import wcswidth
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('tested_console_display', ROOT / 'scripts/console_display.py')
@@ -65,10 +68,70 @@ class ConsoleDisplayTests(unittest.TestCase):
         for item in ('AGY Gemini: 5h 88.00%', 'AGY Claude/GPT:', 'sem 65.00%',
                      'CODEX PERSONAL: sem 42.00%', 'JEV: DIRECTOR AI', 'PROGRAMATICO: SHADOW',
                      'OBSIDIAN: INACTIVO', 'BRIDGE GPT PERSONAL: consultas enviadas: 3 | respuestas: 2',
-                     'BRIDGE DEEPSEEK:', 'https://own.example/session'):
+                     'BRIDGE DEEPSEEK:', 'URL:n/a'):
             self.assertIn(item, rendered)
-        for item in ('EMPRESA', '9000', 'foreign.example', 'REMOTE CONTROL STATUS: TRUE', '\x1b'):
+        for item in ('EMPRESA', '9000', 'foreign.example', 'own.example', 'REMOTE CONTROL STATUS: TRUE', '\x1b'):
             self.assertNotIn(item, rendered)
+
+    def test_narrow_footer_wraps_without_losing_quota_or_shadow_suffixes(self):
+        view = self.view(color=False)
+        wide = view.render(width=2000, now=self.now)
+        narrow = view.render(width=35, now=self.now)
+        # Formatting may choose different logical lines for each width.  Every
+        # text must nevertheless remain available.  The underlying formatter
+        # changes column separators into newlines at narrow widths.
+        self.assertEqual(''.join(wide.replace('|', '').split()),
+                         ''.join(narrow.replace('|', '').split()))
+        self.assertIn('PROGRAMATICO:SHADOW', ''.join(narrow.split()))
+        for quota in ('88.00%', '65.00%', '42.00%', '00:00:16:40', '00:00:33:20', '00:00:50:00'):
+            self.assertIn(quota, narrow)
+        self.assertTrue(all(wcswidth(line) <= 35 for line in narrow.splitlines()))
+
+    def test_ansi_wrap_preserves_suffixes_and_continuation_colors(self):
+        from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+        original = '\x1b[38;2;0;255;90mCuota 88.00% | PROGRAMATICO: SHADOW\x1b[0m | final'
+        wrapped = display._fit_ansi(original, 11)
+        self.assertGreater(len(wrapped.splitlines()), 1)
+        self.assertEqual(self.plain(wrapped).replace('\n', ''), self.plain(original))
+
+        def styled_characters(text):
+            return [(style, char) for style, part, *unused in to_formatted_text(ANSI(text))
+                    for char in part if char != '\n']
+
+        self.assertEqual(styled_characters(wrapped), styled_characters(original))
+
+    def test_wrap_uses_terminal_cells_and_keeps_unicode_graphemes(self):
+        original = 'A\u754c\u754c e\u0301 \U0001f469\u200d\U0001f4bb \U0001f1f2\U0001f1fd FIN'
+        wrapped = display._fit_ansi(original, 5)
+        self.assertEqual(wrapped.replace('\n', ''), original)
+        self.assertTrue(all(wcswidth(line) <= 5 for line in wrapped.splitlines()))
+        for grapheme in ('e\u0301', '\U0001f469\u200d\U0001f4bb', '\U0001f1f2\U0001f1fd'):
+            self.assertIn(grapheme, wrapped)
+        wide_after_boundary = display._fit_ansi(' abcd\u754c', 5)
+        self.assertEqual(wide_after_boundary.replace('\n', ''), ' abcd\u754c')
+        self.assertTrue(all(wcswidth(line) <= 5 for line in wide_after_boundary.splitlines()))
+        self.assertEqual(display._fit_ansi('ab\n\ncd\n', 1), 'a\nb\n\nc\nd\n')
+        self.assertEqual(display._fit_ansi('\u754c', 1), '\u754c')
+
+    def test_remote_url_requires_verified_connected_state_and_never_changes_receipt(self):
+        receipt = self.private / 'runtime/remote-control.json'
+        original = receipt.read_bytes()
+        for status, enabled, live in [('connected', True, True), ('connected', False, False),
+                                     ('disconnected', False, False), ('unknown', False, False),
+                                     ('unknown', True, False), ('reconnecting', False, False)]:
+            with self.subTest(status=status, enabled=enabled):
+                view = self.view(color=False)
+                observation = {'sessions': {'tcna': {'enabled': enabled,
+                    'connection_status': status, 'url': 'https://own.example/session'}}}
+                observer = types.SimpleNamespace(observe_remote=lambda *args: observation)
+                with patch.object(display, '_module', return_value=observer):
+                    rendered = view.render(width=500, now=self.now)
+                self.assertIn('URL:https://own.example/session' if live else 'URL:n/a', rendered)
+                if not live:
+                    self.assertIn('REMOTE CONTROL STATUS: FALSE', rendered)
+                    self.assertNotIn('own.example', rendered)
+                self.assertEqual(observation['sessions']['tcna']['url'], 'https://own.example/session')
+                self.assertEqual(receipt.read_bytes(), original)
 
     def test_render_never_launches_or_connects_and_does_not_write(self):
         before = {str(path): (path.read_bytes(), path.stat().st_mtime_ns)

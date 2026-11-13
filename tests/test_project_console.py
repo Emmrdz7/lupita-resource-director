@@ -192,4 +192,98 @@ class ProjectConsoleTests(unittest.TestCase):
         self.assertTrue(submit.call_args.kwargs['verbose']);self.assertEqual(submit.call_count,1)
 
 
+class ConsoleTelemetryTests(unittest.TestCase):
+    def setUp(self):
+        ProjectConsoleTests.setUp(self)
+        self.metadata_folder=self.control/'runtime/console-telemetry'
+
+    def test_pipe_mode_does_not_create_scheduler_or_provider_process(self):
+        with patch.object(console.sys.stdin,'isatty',return_value=False), \
+             patch.object(console.threading,'Thread') as thread, \
+             patch.object(console.subprocess,'Popen') as process:
+            with console.background_telemetry(self.control,'tcna'):pass
+        thread.assert_not_called();process.assert_not_called()
+
+    def test_interactive_scheduler_returns_immediately_and_stops_without_collection_inline(self):
+        with patch.object(console.sys.stdin,'isatty',return_value=True), \
+             patch.object(console.sys.stdout,'isatty',return_value=True), \
+             patch.object(console.threading,'Thread') as thread, \
+             patch.object(console,'_telemetry_cycle') as cycle:
+            with console.background_telemetry(self.control,'tcna'):
+                thread.return_value.start.assert_called_once()
+                cycle.assert_not_called()
+        self.assertTrue(thread.call_args.kwargs['daemon'])
+        thread.return_value.join.assert_called_once_with(timeout=.25)
+
+    def test_child_shared_lock_and_cadence_prevent_duplicate_metadata_collections(self):
+        footer=Mock();footer.refresh.return_value={'openai_personal':{'observed_at':'new'}}
+        balancer=Mock();balancer.refresh_usage.return_value={'refreshed':True,'results':{}}
+        with patch.object(console,'configure'),patch.object(console,'_footer_refresher',return_value=footer), \
+             patch.object(console,'module',return_value=balancer),patch.dict(console.os.environ,{},clear=False):
+            with console.console_lock(self.metadata_folder):
+                self.assertEqual(console.refresh_quotas(self.control,'tcna'),0)
+                footer.refresh.assert_not_called()
+            self.assertEqual(console.refresh_quotas(self.control,'tcna'),0)
+            self.assertEqual(console.refresh_quotas(self.control,'tcna'),0)
+            footer.refresh.assert_called_once_with(self.control)
+            balancer.refresh_usage.assert_called_once_with(force=True)
+            self.assertEqual(console.os.environ['AI_CONTROL_DISABLE_RESOURCE_REFRESH'],'1')
+        state=json.loads((self.metadata_folder/'status.json').read_text())
+        self.assertEqual(state['state'],'completed');self.assertEqual(state['model_turns'],0)
+
+    def test_failed_metadata_collection_preserves_observations_and_sanitizes_diagnostics(self):
+        old=self.control/'runtime/resource-windows.json';old.parent.mkdir(parents=True)
+        old.write_text('{"observed_at":"unchanged"}');before=old.read_bytes()
+        footer=Mock();footer.refresh.side_effect=OSError('SECRET provider diagnostic')
+        balancer=Mock();balancer.refresh_usage.side_effect=ValueError('SECRET service response')
+        with patch.object(console,'configure'),patch.object(console,'_footer_refresher',return_value=footer), \
+             patch.object(console,'module',return_value=balancer),patch.dict(console.os.environ,{},clear=False):
+            self.assertEqual(console.refresh_quotas(self.control,'tcna'),1)
+        text=(self.metadata_folder/'status.json').read_text();state=json.loads(text)
+        self.assertEqual(state['state'],'partial');self.assertNotIn('SECRET',text)
+        self.assertEqual(old.read_bytes(),before)
+        self.assertEqual([row['error_type'] for row in state['errors']],['OSError','ValueError'])
+
+    def test_hidden_owned_child_receives_no_task_and_parent_refresh_stays_disabled(self):
+        child=Mock();child.poll.return_value=0;child.returncode=0
+        runner=Mock(return_value=child);job=Mock()
+        with patch.object(console,'module',return_value=SimpleNamespace(_WindowsJob=lambda:job)), \
+             patch.dict(console.os.environ,{'AI_CONTROL_DISABLE_RESOURCE_REFRESH':'1'}):
+            console._telemetry_cycle(self.control,'tcna',console.threading.Event(),runner=runner)
+            self.assertEqual(console.os.environ['AI_CONTROL_DISABLE_RESOURCE_REFRESH'],'1')
+        command=runner.call_args.args[0];options=runner.call_args.kwargs
+        self.assertIn('--refresh-quotas',command);self.assertNotIn('--worker',command);self.assertNotIn('--task-file',command)
+        self.assertEqual(options['stdin'],console.subprocess.DEVNULL)
+        self.assertEqual(options['stdout'],console.subprocess.DEVNULL)
+        self.assertEqual(options['stderr'],console.subprocess.DEVNULL)
+        self.assertEqual(options['env']['AI_CONTROL_DISABLE_RESOURCE_REFRESH'],'1')
+        if console.os.name=='nt':
+            self.assertTrue(options['creationflags'] & console.subprocess.CREATE_NO_WINDOW)
+            self.assertTrue(options['creationflags'] & 0x4)
+            job.attach_and_resume.assert_called_once_with(child);job.close.assert_called_once()
+
+    def test_supervisor_deadline_stops_only_owned_child_without_retry(self):
+        child=Mock();child.poll.return_value=None;runner=Mock(return_value=child);job=Mock()
+        stopping=Mock();stopping.is_set.return_value=False;stopping.wait.return_value=False
+        with patch.object(console,'module',return_value=SimpleNamespace(_WindowsJob=lambda:job)), \
+             patch.object(console.time,'monotonic',side_effect=[0,61]), \
+             patch.object(console,'stop_owned_child') as stop:
+            console._telemetry_cycle(self.control,'tcna',stopping,runner=runner)
+        stop.assert_called_once_with(child);self.assertEqual(runner.call_count,1)
+        state=json.loads((self.metadata_folder/'tcna-supervisor.json').read_text())
+        self.assertEqual(state['state'],'timed_out');self.assertEqual(state['model_turns'],0)
+
+    def test_recent_shared_attempt_suppresses_other_cli_before_process_start(self):
+        console._telemetry_write(self.metadata_folder/'status.json',{'last_attempt_epoch':console.time.time()})
+        runner=Mock()
+        console._telemetry_cycle(self.control,'rpminc',console.threading.Event(),runner=runner)
+        runner.assert_not_called()
+
+    def test_invalid_or_future_attempt_timestamp_does_not_disable_collection(self):
+        for value in (float('nan'),float('inf'),3000,'invalid'):
+            with self.subTest(value=value):
+                console._telemetry_write(self.metadata_folder/'status.json',{'last_attempt_epoch':value})
+                self.assertTrue(console._telemetry_due(self.metadata_folder,now=2000))
+
+
 if __name__ == '__main__': unittest.main()

@@ -134,7 +134,10 @@ class ExplicitChoiceFlowTests(unittest.TestCase):
         self.assertIs(self.f.modules['codex_accounts'].expand_routing,self.original_expand)
         self.assertEqual(self.f.turns[0]['model'],'gpt-6-astra');self.assertEqual(self.f.turns[0]['effort'],'ultra')
         self.assertTrue(self.authorized[0]['allow_expensive'])
-        for key in ('allow_yellow','allow_unknown','allow_red'):self.assertFalse(self.authorized[0][key])
+        # A human model choice has the same subscription admission as an auto
+        # conversation; advisory quota colors must not add a second prompt.
+        # Real account/exhaustion checks are covered by test_project_agent.
+        for key in ('allow_yellow','allow_unknown','allow_red'):self.assertTrue(self.authorized[0][key])
 
     def test_override_is_restored_even_when_packet_creation_fails(self):
         def fail(*a,**kw):

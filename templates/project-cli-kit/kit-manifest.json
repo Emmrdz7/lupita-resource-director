@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.6.1",
-  "base_release": "project-cli-capabilities-3.6.1",
+  "template_version": "3.6.2",
+  "base_release": "project-cli-capabilities-3.6.2",
   "native_execution_guard_required": true,
   "default_frontend": "guarded-conversation",
   "native_agy_gateway": false,
@@ -293,7 +293,7 @@
     },
     {
       "path": "console/console_display.py",
-      "sha256": "0a41ec11624183ea4d1937e88ffa98478cd5e1d2d089652c9a950122a6314ca9"
+      "sha256": "f519400b5321ef0332250b7a6f6ae0fb0e7c42639858b140b5b3c4bb2c0070e9"
     },
     {
       "path": "console/console_input.py",
@@ -321,11 +321,11 @@
     },
     {
       "path": "console/project_agent.py",
-      "sha256": "e206ee763ad1e0882bf158e287a0c2404e454f4370f1d69d70e04c943e086be4"
+      "sha256": "b5ae3b3685b821cbc5dbae0ea83b05da5abd03faf0269e3ba1a4cc4752652990"
     },
     {
       "path": "console/project_console.py",
-      "sha256": "aeccb49133a4ab432a4168fbbcc34322781e21341fd9b9ddd4e5fa2fbeb9c93b"
+      "sha256": "bddb4b3a61169787251059fb78542f935140aaa902191241de8890d1579b6a3b"
     }
   ]
 }
