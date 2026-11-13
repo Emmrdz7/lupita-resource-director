@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "answer", "reason", "source", "observed_at"],
+  "properties": {
+    "status": {"type": "string", "enum": ["completed", "blocked", "needs_user_auth", "rate_limited", "pending", "unknown_effect"]},
+    "answer": {"type": "string", "description": "Only the actual visible answer inside the UUID response envelope, or empty for incomplete states."},
+    "reason": {"type": "string", "description": "Short Spanish explanation of the state; never credentials or unrelated UI content."},
+    "source": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["provider", "browser_family", "browser_id", "profile_name", "extension_instance_id", "tab_id", "url", "advisor", "workspace_name", "resource_group", "account_email"],
+      "properties": {
+        "provider": {"type": "string", "enum": ["codex-cua-extension"]},
+        "browser_family": {"type": "string", "enum": ["chrome"]},
+        "browser_id": {"type": "string"},
+        "profile_name": {"type": ["string", "null"]},
+        "extension_instance_id": {"type": "string"},
+        "tab_id": {"type": "string"},
+        "url": {"type": "string"},
+        "advisor": {"type": "string"},
+        "workspace_name": {"type": ["string", "null"]},
+        "resource_group": {"type": "string"},
+        "account_email": {"type": ["string", "null"]}
+      }
+    },
+    "observed_at": {"type": "string"}
+  }
+}

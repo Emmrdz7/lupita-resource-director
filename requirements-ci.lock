@@ -1,0 +1,14 @@
+# Validated Windows Python 3.12 build/test constraints, 2026-10-19.
+# Refresh in an isolated environment and rerun module/integration gates.
+build==1.6.1
+setuptools==84.2.0
+wheel==0.48.0
+fastapi==0.150.0
+pydantic==2.14.1
+pydantic-core==2.50.1
+python-multipart==0.0.32
+uvicorn==0.54.0
+httpx==0.28.1
+jsonschema==4.26.0
+prompt-toolkit==3.0.52
+wcwidth==0.9.4

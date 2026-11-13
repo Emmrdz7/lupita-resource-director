@@ -1,0 +1,316 @@
+{
+  "schema": 1,
+  "release": "project-cli-capabilities-3.3.2",
+  "artifact": "project-cli-capabilities-3.3.2.zip",
+  "artifact_sha256": "9c8e3c660970c4354b5d072169f29093b564c9fd6fd6c4ced1aac46de6ffc008",
+  "targets": [
+    "rpminc",
+    "personal",
+    "station",
+    "tcna",
+    "smurfit",
+    "new-project"
+  ],
+  "excluded_targets": [
+    "TRR"
+  ],
+  "context_payloads": [],
+  "capabilities": [
+    "shared-resource-pool",
+    "bridge",
+    "jev-director",
+    "programmatic-shadow",
+    "layer-telemetry",
+    "obsidian-context"
+  ],
+  "files": [
+    {
+      "path": "README.txt",
+      "sha256": "32da3148e418f8c08bc05095128ddecd7defc7f69dcdff69938519c751f152d6"
+    },
+    {
+      "path": "build_kit_manifest.py",
+      "sha256": "fb72ece6a18102640324f213fa6d3df42680604b804419b416640397435bca25"
+    },
+    {
+      "path": "chat/session-runtime/remote_registry.py",
+      "sha256": "ccdfb4003e078b373ce2f15c09bc42318d96b7bb496baf5a4c7c0215eec0a15b"
+    },
+    {
+      "path": "chat/session-runtime/session_launcher.py",
+      "sha256": "fb7e16ba3da26a774b51516e4ac69e15e447d6f99e9d2a4614825afb3e66dd59"
+    },
+    {
+      "path": "chat/session-runtime/stderr_filter.py",
+      "sha256": "b787b9073bd3be0a11aa22fd48b25ab945411a8430aac2b46344a7ab56675999"
+    },
+    {
+      "path": "command_templates.py",
+      "sha256": "2494b7715642594526250ca2dc525d9c4019a35d81b9b7fdd810afd2287877fb"
+    },
+    {
+      "path": "kit-manifest.json",
+      "sha256": "733dcf82c339299ab32c2bf98605558b827c099004ef3c04b3b1960ad54242ff"
+    },
+    {
+      "path": "memory_initialize.py",
+      "sha256": "68cdd72c240e8291277e63985ce9715f96b21ced67ebd625e8e77ba908a36695"
+    },
+    {
+      "path": "native_command_hook.py",
+      "sha256": "e98487ca9c63a6ef63f340b4bdbeda81747a6b5ce3b508127ca1b1cf2e7a845a"
+    },
+    {
+      "path": "project-cli-template.pyproj",
+      "sha256": "dfcf494981ebbbacd871e3689770464201d8bba62718d10025bbee8bbd62b234"
+    },
+    {
+      "path": "project_director_hook.py",
+      "sha256": "3bed9828bbb78c4a5d4d786a69eaa0a5acd5d5900b9e02fc951cafabe167ba3f"
+    },
+    {
+      "path": "provision_project.py",
+      "sha256": "eecf1de8ffc15dec342472e5acd7ec9607a78b0d50fa3e020e3f97b2a6434849"
+    },
+    {
+      "path": "research_templates.py",
+      "sha256": "3df5d9f45d8e5414ac31847d7b4d484f7e8812dd605f134dc59afa41ad590603"
+    },
+    {
+      "path": "runtime_templates.py",
+      "sha256": "33b7747e56bc9dc1d9e0be86f58dec60f4cb06b72ef8f04b4013e810a753f558"
+    },
+    {
+      "path": "src/work_control/__init__.py",
+      "sha256": "91447944015cec709e8aa7655f7e9d64e1e4508e7023a57fe3746911c0fc6fed"
+    },
+    {
+      "path": "src/work_control/__main__.py",
+      "sha256": "935a1c1166b0c1ea35a82256345000bf2c73ded718d77773bc27a71ecce28f7d"
+    },
+    {
+      "path": "src/work_control/acceptance.py",
+      "sha256": "8a0744759e40c1eb344ad2d0f686020a887dbcbfad780d628e3ecdd321091ef4"
+    },
+    {
+      "path": "src/work_control/authority.py",
+      "sha256": "1adb22f6a0ffca6ff5112406b9b326254d82459f710275e7b30a3da282335591"
+    },
+    {
+      "path": "src/work_control/bridge_director.py",
+      "sha256": "bf3f624849368e32234a594d52fef0e6173c588e916d622785ad0648d494c9f6"
+    },
+    {
+      "path": "src/work_control/bridge_research.py",
+      "sha256": "e68628fe6b671d287a08cc220fb1ac0e17760a0ad366a93b4cb608f8d4cea180"
+    },
+    {
+      "path": "src/work_control/broker.py",
+      "sha256": "106af7703aca9c21718891ac2cd866cad92328cf8c316a8a231bc703759ffa45"
+    },
+    {
+      "path": "src/work_control/browser_control.py",
+      "sha256": "4cfc963e061251277c15da047507def6482fec482ed2ea9b778ec54407a5c94c"
+    },
+    {
+      "path": "src/work_control/cli.py",
+      "sha256": "85c6d54758acf61e9d06e76a77986ca6b3051d7b4f2709c5cdcfba7b3155dec2"
+    },
+    {
+      "path": "src/work_control/codex_accounts.py",
+      "sha256": "8017acb2c6223e61cd5cfdb497956beb3fdb8531160f652af364171641be4805"
+    },
+    {
+      "path": "src/work_control/config.py",
+      "sha256": "d8645c12ac2f05b0ad00bb0db9429c02ec3eb83714290753160ef2623f0ba49b"
+    },
+    {
+      "path": "src/work_control/director_advice.py",
+      "sha256": "0556dbc0340ed8830c60f729044dd4c4219f6e41445df2af17c80eb3f93851c4"
+    },
+    {
+      "path": "src/work_control/doctor.py",
+      "sha256": "e738f3033a9a3f6836ee6d0ab7f4230bd47edf53bb38d5ebcb011840d4d59506"
+    },
+    {
+      "path": "src/work_control/execution_cost_policy.py",
+      "sha256": "2bbb465df98dbd0dc109c8b88899dcb34cd17d12f99ed1900ec8e7c73cfe413d"
+    },
+    {
+      "path": "src/work_control/execution_deadline.py",
+      "sha256": "7a5b21c86a6d117b4fd8c083f77b6ccd708e72d3e08fce3dc6f040b617bfbd13"
+    },
+    {
+      "path": "src/work_control/frontdoor_dispatch.py",
+      "sha256": "9ee9581d6b03c98aa914868930688612d4e7941b2632f82bf2d2f21727f26ab4"
+    },
+    {
+      "path": "src/work_control/global_resources.py",
+      "sha256": "a8f6de9b4967a07a846a9510c33bc04ad64c9b8abb3c9bbd78b8f17be8acd3bb"
+    },
+    {
+      "path": "src/work_control/indexer.py",
+      "sha256": "a2acd230500a757c0941f9cf9943eaa25c734a55c21c9a6eb50befc07617e149"
+    },
+    {
+      "path": "src/work_control/integration_status.py",
+      "sha256": "858ffd961ce2749697db4a58fb438e50fc72153abb75ce3b858af520f53e8af0"
+    },
+    {
+      "path": "src/work_control/jev_director.py",
+      "sha256": "bb60b590e9334d65f976289b74f38e3aca60cf623e0c61b82d564717b374ab90"
+    },
+    {
+      "path": "src/work_control/jev_evaluation.py",
+      "sha256": "52fe07f2ba620bb49c6a1b992875c420b21ee511b39477eca178e7b5a71ef97b"
+    },
+    {
+      "path": "src/work_control/jev_router.py",
+      "sha256": "a826c71ce11eeca4bd863439bb48855518b444a6bd8d66e901f546c55a38f4e0"
+    },
+    {
+      "path": "src/work_control/jev_telemetry.py",
+      "sha256": "d4352f139bf41201a80171a5f7f9bd20c65a63969b9443ed8c612c69fc76cfa7"
+    },
+    {
+      "path": "src/work_control/launcher.py",
+      "sha256": "7bd5ee2be7cfe4e0fef62c1fc66d8c9990d2b5173242541367961fe1764e152e"
+    },
+    {
+      "path": "src/work_control/locks.py",
+      "sha256": "414249b2e950955227ce79bc5aa251e14223f0e6560751de6cb56dcb50671333"
+    },
+    {
+      "path": "src/work_control/meeting_policy.py",
+      "sha256": "d394eca64a032e49a37c7d9803d6e6116be2db005d1b2cfdbd880e250aea1b0b"
+    },
+    {
+      "path": "src/work_control/memory.py",
+      "sha256": "7ccd92a9b9069622e8a21cfacdc28391192e642e4d675d80aeb43ab7269baac9"
+    },
+    {
+      "path": "src/work_control/memory_cache_worker.py",
+      "sha256": "6e091aa25e9a88c0670ef51d8b5cb3c0bffc51ba42db7d1c727236a38d91d533"
+    },
+    {
+      "path": "src/work_control/memory_read_cache.py",
+      "sha256": "2fd5e50d7b277bb80dd65196894eb56abb5390198eb29b9bf4324e99d74fe1de"
+    },
+    {
+      "path": "src/work_control/memory_transport_runner.py",
+      "sha256": "633a109ca8c38ddb0e3d699818f5e4e3c723c939e2b387405e5a906f8383b209"
+    },
+    {
+      "path": "src/work_control/native_user_request.py",
+      "sha256": "c4fd87302e6819a3b49470a6dd46ef799f77731331d4dc3819ed95e5c274deb5"
+    },
+    {
+      "path": "src/work_control/obsidian_bridge.py",
+      "sha256": "1f51ad4cfeb06363ecc2ee8e9afac77a71db103960943b7d0ada7c7f4476e97d"
+    },
+    {
+      "path": "src/work_control/outbox.py",
+      "sha256": "f37b243b9a2efd0559642742cbb74f646f2685f7cf2e60793e6f7eed17b389e6"
+    },
+    {
+      "path": "src/work_control/packet.py",
+      "sha256": "6cb3d493c1409b07400d461418d79e257906ecd2def90c3973a31f8eedf0bb15"
+    },
+    {
+      "path": "src/work_control/policy.py",
+      "sha256": "ccdfb0b2fd369549c56c816e681621857d127a84b790a0a355e3dcd118db0fd0"
+    },
+    {
+      "path": "src/work_control/process_runner.py",
+      "sha256": "d87014c132a499a1be99fc14052efd9891776037605ae5b8c62783b98d84d821"
+    },
+    {
+      "path": "src/work_control/project_binding.py",
+      "sha256": "86b81d43cd9988fa6db4abdcefcf8acb28b4f77ef6f477cacd0942ea3c53cf1b"
+    },
+    {
+      "path": "src/work_control/quota_projection.py",
+      "sha256": "68e3977ae02cd55a936658f245e972f8a8c3b1a03c980d66c7c64fe5c2dffd2d"
+    },
+    {
+      "path": "src/work_control/quota_refresh_worker.py",
+      "sha256": "cde12015ef6728c85056d821e1c7428477b61cd9c24deaca2320f5af88e9561b"
+    },
+    {
+      "path": "src/work_control/resource_balancer.py",
+      "sha256": "03d6795e862a8fb440c49292a1e8eceb6f4638038d6e769f2ddd36bc7a7e6a13"
+    },
+    {
+      "path": "src/work_control/resource_menu.py",
+      "sha256": "1f2cee1b7cbfb6cfa6100049768f71fa49b75711e6454b759ad1d5847f03db6a"
+    },
+    {
+      "path": "src/work_control/resource_override.py",
+      "sha256": "667e3406295a015ee1a30f04d5ac555127340766b57ac3b2031a2cabe59fc412"
+    },
+    {
+      "path": "src/work_control/router.py",
+      "sha256": "c27029950f2a06d1e9bf1d40628342d1ef83d85ea1c565ae647c7d7611a0b0be"
+    },
+    {
+      "path": "src/work_control/security.py",
+      "sha256": "0b926374bf9c933806cde544dab9d3e524e198d045c61d299dffc7f566ac7d80"
+    },
+    {
+      "path": "src/work_control/service_telemetry.py",
+      "sha256": "65d032e993b82d746c0d9f1371daac027cb4c7f3a1fd529b67ad3e7f9ff34be0"
+    },
+    {
+      "path": "src/work_control/task_metrics.py",
+      "sha256": "d3823266aa1c8130d7d4553750795baee77f561d8c35e9d42d348116521b05fb"
+    },
+    {
+      "path": "src/work_control/task_store.py",
+      "sha256": "69e3dbb0442635e02393b809bcd4e05752e6bbe8e5d238e07d47276aa05acb94"
+    },
+    {
+      "path": "src/work_control/vendor_cli.py",
+      "sha256": "2322556c5a0e5bfba3148de4ae7284b9989e8b6476f304c531556ff8fb922d9a"
+    },
+    {
+      "path": "src/work_control/vendor_runtime.py",
+      "sha256": "5c089dbcd0a909ed70f9667bf65e246286684bec47b7e088e14d02ee21db2b66"
+    },
+    {
+      "path": "src/work_control/vendor_worker.py",
+      "sha256": "0b75885dafc2df02cd3f2423b7284f78a40d11aeb156fff0f080cc87895d24a7"
+    },
+    {
+      "path": "src/work_control/verification.py",
+      "sha256": "7414a5793cbda6a4c10bccde2a5f7257f613afb19e704f7fd54514c798eea982"
+    },
+    {
+      "path": "src/work_control/work_memory_worker.py",
+      "sha256": "de00b92120bd464da5283607886585f0cba871e2b86fab1bd3188e974630bafc"
+    },
+    {
+      "path": "statusline/footer_cache_refresh.py",
+      "sha256": "95ed786e86661e1f52e4928fa0fb903421e33ae77ce1155d7ff0d3705db09687"
+    },
+    {
+      "path": "statusline/private_jev_status.py",
+      "sha256": "b32b012d8aa1badd77dabe57dc13da20e8aceae01ff0c83f52d6c5e67c948d25"
+    },
+    {
+      "path": "statusline/private_memory_status.py",
+      "sha256": "82650e7c978208340173b8ab37b8649134d99535a7580b248069c5aeb7802f7a"
+    },
+    {
+      "path": "statusline/usage_status.py",
+      "sha256": "e429664bfe78cd30f17dd75567316c37e4a0286825dd43ef40edcf6b04a81a68"
+    },
+    {
+      "path": "statusline_dispatcher.py",
+      "sha256": "2ff23ea7d5c1903de6900aa4ca55fc7c1282cccedb30e29eddd369304cdaddf7"
+    },
+    {
+      "path": "upgrade_existing.py",
+      "sha256": "4e0bd5daadfe36ecad370ce6343fb877e9a85727deddf9776d3af0d597fe8a47"
+    }
+  ]
+}

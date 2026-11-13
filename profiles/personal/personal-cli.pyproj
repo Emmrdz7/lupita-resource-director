@@ -1,0 +1,144 @@
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="4.0">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectGuid>{B3CE5EAE-59AB-4F94-8B10-9DBE8E251102}</ProjectGuid>
+    <ProjectHome>.</ProjectHome>
+    <WorkingDirectory>.</WorkingDirectory>
+    <OutputPath>.</OutputPath>
+    <ProjectTypeGuids>{888888A0-9F3D-457C-B088-3A5042F75D52}</ProjectTypeGuids>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+    <DebugSymbols>true</DebugSymbols>
+    <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+    <DebugSymbols>true</DebugSymbols>
+    <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="cli\ai_resource_status.py" />
+    <Compile Include="cli\personal_entry.py" />
+    <Compile Include="cli\private_jev_status.py" />
+    <Compile Include="cli\private_memory_status.py" />
+    <Compile Include="cli\project_director_hook.py" />
+    <Compile Include="cli\remote_observer.py" />
+    <Compile Include="cli\remote_registry.py" />
+    <Compile Include="cli\session_launcher.py" />
+    <Compile Include="cli\stderr_filter.py" />
+    <Compile Include="work_control\__init__.py" />
+    <Compile Include="work_control\__main__.py" />
+    <Compile Include="work_control\acceptance.py" />
+    <Compile Include="work_control\authority.py" />
+    <Compile Include="work_control\bridge_director.py" />
+    <Compile Include="work_control\bridge_research.py" />
+    <Compile Include="work_control\broker.py" />
+    <Compile Include="work_control\browser_control.py" />
+    <Compile Include="work_control\cli.py" />
+    <Compile Include="work_control\codex_accounts.py" />
+    <Compile Include="work_control\config.py" />
+    <Compile Include="work_control\director_advice.py" />
+    <Compile Include="work_control\doctor.py" />
+    <Compile Include="work_control\execution_cost_policy.py" />
+    <Compile Include="work_control\execution_deadline.py" />
+    <Compile Include="work_control\frontdoor_dispatch.py" />
+    <Compile Include="work_control\gitlab_pool.py" />
+    <Compile Include="work_control\global_resources.py" />
+    <Compile Include="work_control\indexer.py" />
+    <Compile Include="work_control\integration_status.py" />
+    <Compile Include="work_control\jev_director.py" />
+    <Compile Include="work_control\jev_evaluation.py" />
+    <Compile Include="work_control\jev_router.py" />
+    <Compile Include="work_control\jev_telemetry.py" />
+    <Compile Include="work_control\launcher.py" />
+    <Compile Include="work_control\locks.py" />
+    <Compile Include="work_control\meeting_policy.py" />
+    <Compile Include="work_control\memory.py" />
+    <Compile Include="work_control\memory_cache_worker.py" />
+    <Compile Include="work_control\memory_read_cache.py" />
+    <Compile Include="work_control\memory_transport_runner.py" />
+    <Compile Include="work_control\native_user_request.py" />
+    <Compile Include="work_control\obsidian_bridge.py" />
+    <Compile Include="work_control\outbox.py" />
+    <Compile Include="work_control\packet.py" />
+    <Compile Include="work_control\policy.py" />
+    <Compile Include="work_control\process_runner.py" />
+    <Compile Include="work_control\project_binding.py" />
+    <Compile Include="work_control\quota_projection.py" />
+    <Compile Include="work_control\quota_refresh_worker.py" />
+    <Compile Include="work_control\resource_balancer.py" />
+    <Compile Include="work_control\router.py" />
+    <Compile Include="work_control\security.py" />
+    <Compile Include="work_control\service_telemetry.py" />
+    <Compile Include="work_control\task_metrics.py" />
+    <Compile Include="work_control\task_store.py" />
+    <Compile Include="work_control\vendor_cli.py" />
+    <Compile Include="work_control\vendor_runtime.py" />
+    <Compile Include="work_control\vendor_worker.py" />
+    <Compile Include="work_control\verification.py" />
+    <Compile Include="work_control\work_memory_worker.py" />
+    <Compile Include="work_control\resource_menu.py" />
+    <Compile Include="work_control\resource_override.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="cli\Start-Personal-AI.ps1" />
+    <Content Include="cli\work-personal.ps1" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\work_control\__init__.py"><Link>Shared Runtime\__init__.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\__main__.py"><Link>Shared Runtime\__main__.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\agy_models.py"><Link>Shared Runtime\agy_models.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\browser_control.py"><Link>Shared Runtime\browser_control.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\cli.py"><Link>Shared Runtime\cli.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\codex_accounts.py"><Link>Shared Runtime\codex_accounts.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\config.py"><Link>Shared Runtime\config.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\doctor.py"><Link>Shared Runtime\doctor.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\indexer.py"><Link>Shared Runtime\indexer.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\jev_director.py"><Link>Shared Runtime\jev_director.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\jev_evaluation.py"><Link>Shared Runtime\jev_evaluation.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\jev_router.py"><Link>Shared Runtime\jev_router.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\launcher.py"><Link>Shared Runtime\launcher.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\live_runner.py"><Link>Shared Runtime\live_runner.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\locks.py"><Link>Shared Runtime\locks.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master.py"><Link>Shared Runtime\master.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_advice.py"><Link>Shared Runtime\master_advice.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_advice_context.py"><Link>Shared Runtime\master_advice_context.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_advice_outcomes.py"><Link>Shared Runtime\master_advice_outcomes.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge.py"><Link>Shared Runtime\master_bridge.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_diagnostics.py"><Link>Shared Runtime\master_bridge_diagnostics.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_health.py"><Link>Shared Runtime\master_bridge_health.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_holds.py"><Link>Shared Runtime\master_bridge_holds.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_menu.py"><Link>Shared Runtime\master_bridge_menu.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_receipts.py"><Link>Shared Runtime\master_bridge_receipts.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_runner.py"><Link>Shared Runtime\master_bridge_runner.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_bridge_source.py"><Link>Shared Runtime\master_bridge_source.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_continuity.py"><Link>Shared Runtime\master_continuity.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_health.py"><Link>Shared Runtime\master_health.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_memory.py"><Link>Shared Runtime\master_memory.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_orchestration.py"><Link>Shared Runtime\master_orchestration.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_panel.py"><Link>Shared Runtime\master_panel.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_progress.py"><Link>Shared Runtime\master_progress.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_queue.py"><Link>Shared Runtime\master_queue.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_remote.py"><Link>Shared Runtime\master_remote.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_requests.py"><Link>Shared Runtime\master_requests.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_runtime.py"><Link>Shared Runtime\master_runtime.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_status.py"><Link>Shared Runtime\master_status.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\master_telemetry.py"><Link>Shared Runtime\master_telemetry.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\memory.py"><Link>Shared Runtime\memory.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\outbox.py"><Link>Shared Runtime\outbox.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\packet.py"><Link>Shared Runtime\packet.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\policy.py"><Link>Shared Runtime\policy.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\portable.py"><Link>Shared Runtime\portable.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\provider_health.py"><Link>Shared Runtime\provider_health.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\queue_delegate.py"><Link>Shared Runtime\queue_delegate.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\request_api.py"><Link>Shared Runtime\request_api.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\resource_balancer.py"><Link>Shared Runtime\resource_balancer.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\router.py"><Link>Shared Runtime\router.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\runtime_paths.py"><Link>Shared Runtime\runtime_paths.py</Link></Compile>
+    <Compile Include="..\..\src\work_control\security.py"><Link>Shared Runtime\security.py</Link></Compile>
+    <Content Include="..\..\PORTABLE-RUNTIME.txt"><Link>Deployment\PORTABLE-RUNTIME.txt</Link></Content>
+    <Content Include="..\..\templates\portable\provider-catalog.example.json"><Link>Deployment\provider-catalog.example.json</Link></Content>
+    <Content Include="..\..\templates\portable\provider-bindings.example.json"><Link>Deployment\provider-bindings.example.json</Link></Content>
+  </ItemGroup>
+  <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
+</Project>

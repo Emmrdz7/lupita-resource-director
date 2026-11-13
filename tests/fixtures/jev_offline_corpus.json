@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "corpus_kind": "synthetic-offline-regression-v1",
+  "note": "Fixtures exercise comparison metrics only. They are not production observations or training data.",
+  "cases": [
+    {
+      "id": "bounded-build",
+      "expected_profile": "economy-low",
+      "acceptable_profiles": ["economy-low", "standard-medium"],
+      "decisions": {
+        "jev": {"profile": "economy-low", "decision_seconds": 0.04, "execution_seconds": 3.1, "reported_cost_usd": 0.01, "verification": "verified_passed"},
+        "programmatic_shadow": {"profile": "standard-medium", "decision_seconds": 0.001, "execution_seconds": 3.4, "verification": "verified_passed"}
+      }
+    },
+    {
+      "id": "critical-review",
+      "expected_profile": "strong-high",
+      "acceptable_profiles": ["strong-high"],
+      "decisions": {
+        "jev": {"profile": "strong-high", "decision_seconds": 0.05, "verification": "not_independently_verified"},
+        "programmatic_shadow": {"profile": "strong-high", "decision_seconds": 0.001, "verification": "not_independently_verified"}
+      }
+    },
+    {
+      "id": "special-capability",
+      "expected_profile": "special-medium",
+      "acceptable_profiles": ["special-medium"],
+      "decisions": {
+        "jev": {"profile": "special-medium", "decision_seconds": 0.06, "execution_seconds": 6.0, "reported_cost_usd": 0.02, "verification": "verified_failed"},
+        "programmatic_shadow": {"profile": "general-high", "decision_seconds": 0.001, "execution_seconds": 5.8, "verification": "verified_failed"}
+      }
+    }
+  ]
+}

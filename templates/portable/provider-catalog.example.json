@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "profiles": {},
+  "modes": {"meeting": [], "review": [], "build": [], "plan": [], "critical": [], "browser": []}
+}

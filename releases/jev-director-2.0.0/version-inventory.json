@@ -1,0 +1,54 @@
+{
+  "inventory_version": 1,
+  "release": "jev-director-2.0.0",
+  "catalog_format": "group-variant-v1",
+  "recorded_at": "2026-10-10",
+  "targets": [
+    {
+      "id": "master-lupita",
+      "source": "src/work_control",
+      "replica_version": "2.0.0",
+      "state": "source-updated-existing-director-scope",
+      "runtime_restart_performed": false,
+      "context": "lupita-only"
+    },
+    {
+      "id": "personal",
+      "source": "profiles/personal/work_control",
+      "replica_version": "2.0.0",
+      "state": "inactive-source-replica",
+      "installed": false,
+      "context": "personal-only"
+    },
+    {
+      "id": "station",
+      "source": "profiles/station/work_control",
+      "replica_version": "2.0.0",
+      "state": "inactive-source-replica",
+      "installed": false,
+      "context": "station-only"
+    },
+    {
+      "id": "template",
+      "source": "templates/project-cli-kit/src/work_control",
+      "replica_version": "2.0.0",
+      "state": "inactive-source-replica",
+      "installed": false,
+      "context": "empty-new-project"
+    },
+    {
+      "id": "rpminc",
+      "source": "releases/jev-director-2.0.0/payload",
+      "replica_version": "2.0.0",
+      "state": "package-only-deployment-blocked",
+      "installed": false,
+      "context": "must-be-rpminc-only",
+      "blocker": "Exact installed controller/config roots and a stopped RPMINC session are unavailable inside the declared workspace sandbox."
+    }
+  ],
+  "excluded": [
+    {"id": "TRR", "state": "retired-untouched-not-archived"}
+  ],
+  "client_content_review": "pending-preserved",
+  "push_or_publication": false
+}

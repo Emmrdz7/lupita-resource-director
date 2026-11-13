@@ -1,0 +1,9 @@
+{
+  "lupita": {
+    "root": "${LUPITA_WORKSPACE}",
+    "memory": "${AI_CONTROL_MEMORY_ROOT}/lupita",
+    "enabled": true,
+    "indexPolicy": null,
+    "indexCandidates": null
+  }
+}

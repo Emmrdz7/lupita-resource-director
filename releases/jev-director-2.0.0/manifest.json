@@ -1,0 +1,20 @@
+{
+  "release": "jev-director-2.0.0",
+  "created": "2026-10-09",
+  "activation": false,
+  "authority_after_staging": "unchanged",
+  "owner_promotion_required": true,
+  "zero_balance_promotes_shadow": false,
+  "files": [
+    {"source": "payload/jev_director.py", "destination": "work_control/jev_director.py", "sha256": "8cd4c560fbf5f3a04060d3aba231fd5c2c338fe01692e03323fba29ce849fd46"},
+    {"source": "payload/jev_evaluation.py", "destination": "work_control/jev_evaluation.py", "sha256": "52fe07f2ba620bb49c6a1b992875c420b21ee511b39477eca178e7b5a71ef97b"},
+    {"source": "payload/jev.replica-disabled.json", "destination": "config/jev.json", "sha256": "5dcbb292bb468a2e79104cbb19d3f073a557fbedfcfa9717ccb0f4db21e0e8a5"}
+  ],
+  "targets": {
+    "rpminc": {"project": "rpminc", "expected_workspace": "D:/LupItA-Work/RPM-INC", "context": "empty-own-project-only", "account_binding": "must-be-verified-by-deployer", "status": "package-only"},
+    "personal": {"project": "personal", "expected_workspace": "D:/LupItA-Work/PERSONAL", "context": "personal-only", "account_binding": "personal-only", "status": "source-replica-staged"},
+    "station": {"project": "station", "expected_workspace": "D:/LupItA-Work/LUPITA-STATION", "context": "station-only", "account_binding": "station-only", "status": "source-replica-staged"},
+    "template": {"project": "new-project", "expected_workspace": null, "context": "empty-new-project", "account_binding": "unbound", "status": "source-replica-staged"}
+  },
+  "excluded_targets": ["TRR"]
+}

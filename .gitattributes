@@ -1,0 +1,24 @@
+# These legacy distributions seal raw bytes, including their existing line endings.
+# Preserve Git blob bytes on every checkout; autocrlf would invalidate the seals.
+# Do not normalize historical releases without regenerating their manifests.
+/templates/project-cli-kit/** -text
+/profiles/*/work_control/** -text
+/releases/jev-director-2.0.0/** -text
+/releases/project-cli-capabilities-3.0.0/** -text
+/releases/project-cli-capabilities-3.1.0/** -text
+/releases/project-cli-capabilities-3.4.0/** -text
+# These host modules are copied byte-for-byte into the sealed console template.
+# Match its preserved blobs even on Windows runners with core.autocrlf=true.
+/scripts/project_console.py -text
+/scripts/console_input.py -text
+/scripts/project_agent.py -text
+/scripts/codex_conversation.py -text
+/scripts/console_session.py -text
+/scripts/guarded_tools.py -text
+/scripts/guarded_command.py -text
+/scripts/guarded_worker.py -text
+/scripts/local_supervisor.py -text
+# These shared selectors are byte-identical to their preserved kit/profile copies.
+/src/work_control/resource_menu.py -text
+/src/work_control/resource_override.py -text
+*.zip binary

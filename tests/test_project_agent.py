@@ -1,0 +1,264 @@
+"""Own-project app-server policy and identity; no real service is started."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+sys.path.insert(0,str(ROOT/'src'))
+from work_control import conversation_intent, execution_guard, config as guard_config
+spec=importlib.util.spec_from_file_location('project_agent_test',ROOT/'scripts/project_agent.py')
+agent=importlib.util.module_from_spec(spec);spec.loader.exec_module(agent)
+
+
+class AgentPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name).resolve();self.home=self.root/'own-account';self.home.mkdir()
+
+    def test_startup_disables_inherited_mcp_without_copying_credentials(self):
+        (self.home/'config.toml').write_text('[mcp_servers.personal_browser]\ncommand="private-browser-adapter"\n[mcp_servers.work_memory]\ncommand="private-memory-adapter"\n',encoding='utf-8')
+        credential=self.home/'auth.json';credential.write_text('DO_NOT_READ_OR_COPY')
+        command=agent.server_command('own-codex.exe',self.home)
+        self.assertEqual(command[:4],['own-codex.exe','app-server','--listen','stdio://'])
+        for name in ('personal_browser','work_memory'):
+            self.assertIn('mcp_servers.'+name+'.enabled=false',command)
+        self.assertIn('approval_policy="on-request"',command)
+        self.assertIn('sandbox_mode="workspace-write"',command)
+        self.assertIn('windows.sandbox="unelevated"',command)
+        self.assertIn('features.plugins=false',command);self.assertIn('features.hooks=false',command)
+        self.assertNotIn('DO_NOT_READ_OR_COPY',str(command))
+        self.assertEqual(credential.read_text(),'DO_NOT_READ_OR_COPY')
+
+    def test_invalid_mcp_identifier_fails_instead_of_interpolating_it(self):
+        (self.home/'config.toml').write_text('[mcp_servers."unexpected.name"]\ncommand="adapter"\n',encoding='utf-8')
+        with self.assertRaises(ValueError):agent.server_command('own-codex.exe',self.home)
+
+    def test_readonly_modes_cannot_write_project_and_work_root_is_exact(self):
+        for mode in ('review','plan','meeting'):
+            self.assertEqual(agent.sandbox(mode,self.root),{'type':'readOnly'})
+        write=agent.sandbox('build',self.root)
+        self.assertEqual(write['type'],'workspaceWrite')
+        self.assertEqual(write['writableRoots'],[str(self.root)])
+        self.assertNotIn('danger-full-access',str(write))
+
+
+class FakeService:
+    made=[]
+    def __init__(self,command,cwd,env,logdir):
+        self.command=command;self.cwd=cwd;self.env=env;self.logdir=logdir;self.started=False;self.closed=False
+        self.calls=[];self.process=SimpleNamespace(pid=123);type(self).made.append(self)
+    def start(self):self.started=True
+    def request(self,method,params):
+        self.calls.append((method,params))
+        return {'account':{'id':'own'}} if method=='account/read' else {}
+    def close(self):self.closed=True
+
+
+class ConnectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name).resolve();self.home=self.root/'account';self.home.mkdir()
+        self.scope=self.root/'control/projects/tcna'
+        self.descriptor={'id':'tcna','root':str(self.root/'workspace'),'control_root_ref':str(self.root/'control')}
+        self.account={'id':'personal','pool':'openai_personal','home':str(self.home)}
+        self.identity={'account_id':'account-own','user_id':'user-own'}
+        self.checked=dict(self.identity)
+        self.modules={
+            'conversation_intent':conversation_intent,
+            'execution_guard':execution_guard,
+            'launcher':SimpleNamespace(_codex_native_runtime=lambda:'own-codex.exe'),
+            'codex_accounts':SimpleNamespace(get_account=lambda _:self.account,
+                read_identity=lambda _:self.identity,
+                account_environment=lambda _:{'CODEX_HOME':str(self.home)},
+                validate_snapshot=lambda *_:self.checked),
+        }
+        aliases=patch.dict(guard_config.PROJECT_ALIASES,{'tcna':'tcna'})
+        aliases.start();self.addCleanup(aliases.stop)
+        self.instance=agent.ProjectAgent(self.descriptor,self.scope,self.root/'release',lambda _,name:self.modules[name],lambda *_a,**_k:'')
+        self.conversations=[]
+        outer=self
+        class FakeConversation:
+            def __init__(self,client,project,root,statepath,account_binding):
+                self.thread_id='thread-own';self.binding=account_binding;self.project=project;self.root=root;self.path=statepath
+                self.state={'account_binding':account_binding};self.params=None
+                outer.conversations.append(self)
+            def ensure_thread(self,start,resume):self.params=(start,resume)
+        FakeService.made=[]
+        for name,value in [('Client',FakeService),('Conversation',FakeConversation)]:
+            active=patch.object(agent,name,value);active.start();self.addCleanup(active.stop)
+        self.selected={'agent':'codex','pool':'openai_personal','account_pool_id':'personal','model':'own-model','account_binding_id':'account-own'}
+
+    def test_connect_uses_own_account_and_persistent_own_project_thread(self):
+        self.instance._connect(self.selected)
+        service=FakeService.made[0];conv=self.conversations[0]
+        self.assertEqual(service.env['CODEX_HOME'],str(self.home))
+        self.assertEqual(conv.project,'tcna');self.assertEqual(str(conv.root),self.descriptor['root'])
+        self.assertEqual(conv.binding,{'account_id':'account-own','pool':'openai_personal','user_id':'user-own'})
+        self.assertEqual(conv.path,self.scope/'runtime/recovery-console/codex-thread.json')
+        self.assertFalse(conv.params[0]['ephemeral']);self.assertEqual(conv.params[1]['approvalPolicy'],'on-request')
+        self.assertTrue(service.started);self.assertFalse(service.closed)
+
+    def test_fresh_service_identity_mismatch_closes_connection_before_turn(self):
+        self.checked={'account_id':'different','user_id':'user-own'}
+        with self.assertRaises(ValueError):self.instance._connect(self.selected)
+        self.assertTrue(FakeService.made[0].closed)
+        self.assertIsNone(self.instance.client);self.assertEqual(self.conversations,[])
+
+    def test_thread_binding_refusal_closes_service_without_replacing_thread(self):
+        with patch.object(agent,'Conversation',side_effect=ValueError('different persisted owner')):
+            with self.assertRaises(ValueError):self.instance._connect(self.selected)
+        self.assertTrue(FakeService.made[0].closed);self.assertIsNone(self.instance.client)
+
+    def test_reused_service_refuses_another_account_binding(self):
+        self.instance._connect(self.selected)
+        changed={**self.selected,'account_binding_id':'foreign-account'}
+        with self.assertRaises(ValueError):self.instance._connect(changed)
+        self.assertEqual(len(FakeService.made),1)
+
+    def test_reused_own_service_preserves_one_thread_without_reconnect(self):
+        self.instance._connect(self.selected);self.instance._connect(self.selected)
+        self.assertEqual(len(FakeService.made),1);self.assertEqual(len(self.conversations),1)
+
+
+class ExecutionAccountingTests(ConnectionTests):
+    def test_persistent_turn_records_selected_decision_and_normalized_usage(self):
+        outcomes=[];ledger=[];released=[]
+        self.selected['jev_decision_id']='decision-selected'
+        packet=SimpleNamespace(packet_id='packet-own',project='tcna',mode='build',action='launch',text='own task',advice={},
+            route={'selected':self.selected,'selection_authority':'jev','complexity':'normal','jev':{'decision_id':'wrong-legacy-key'}})
+        packet_module=SimpleNamespace(build_context=lambda *_a,**_k:{'context':'own','actual_chars':3},
+                                      create_task_packet=lambda *_a,**_k:packet)
+        self.modules.update({
+            'router':SimpleNamespace(infer_mode=lambda _: 'build'),
+            'packet':packet_module,
+            'policy':SimpleNamespace(infer_approval_mode=lambda _: 'normal'),
+            'director_advice':SimpleNamespace(prepare_advice=lambda _:None,attach_advice=lambda _:None),
+            'global_resources':SimpleNamespace(acquire_reservation=lambda **_: {'reservation_id':'own-lease'},
+                release_reservation=lambda **kw:released.append(kw)),
+            'resource_balancer':SimpleNamespace(load_resource_config=lambda:{'disabled_agents':['agy']},
+                record_execution=lambda **kw:ledger.append(kw)),
+            'jev_director':SimpleNamespace(record_outcome=lambda decision,**kw:outcomes.append((decision,kw))),
+            'memory':SimpleNamespace(record_execution_memory=lambda *_a,**_k:None),
+        })
+        self.modules['launcher']._check_execution_authorization=lambda *_a,**_k:None
+        def connect(_):
+            self.instance.client=SimpleNamespace(process=SimpleNamespace(pid=123))
+            def turn(params,eventcallback,**kwargs):
+                eventcallback({'method':'thread/tokenUsage/updated','params':{'tokenUsage':{'last':{'inputTokens':40,'outputTokens':5,'totalTokens':45}}}})
+                return {'thread_id':'thread-own','turn_id':'turn-own','status':'completed','final_text':'Done'}
+            self.instance.conversation=SimpleNamespace(thread_id='thread-own',turn=turn,state={})
+        with patch.object(self.instance,'_connect',side_effect=connect):
+            result=self.instance.run('implement current task','request-own',emit=lambda *_a,**_k:None)
+        self.assertEqual(result['thread_id'],'thread-own')
+        self.assertEqual(outcomes[0][0],'decision-selected')
+        self.assertEqual(outcomes[0][1]['usage']['input_tokens'],40)
+        self.assertEqual(outcomes[0][1]['usage']['output_tokens'],5)
+        self.assertEqual(outcomes[0][1]['usage']['total_tokens'],45)
+        self.assertEqual(len(ledger),1);self.assertEqual(len(released),1)
+        self.assertEqual(released[0]['reservation_id'],'own-lease')
+        status=self.instance.status()
+        self.assertFalse(status['automatic_replay'])
+        operations=status['execution_control']['operations']
+        self.assertEqual(operations[-1]['state'],'response_received_unverified')
+        self.assertNotEqual(operations[-1]['state'],'verified')
+
+
+class OperationalPolicyTests(unittest.TestCase):
+    def setUp(self):
+        ConnectionTests.setUp(self)
+        self.turns=[];self.acquired=[];self.released=[];self.outcomes=[];self.prepared=[];self.attachments=[]
+        self.bridge_status='skipped';self.session_mode='work';self.execution_error=None
+        self.selected['jev_decision_id']='decision-own'
+        self.packet=SimpleNamespace(packet_id='packet-own',project='tcna',mode='build',action='launch',text='own current task',advice={},
+            route={'selected':self.selected,'selection_authority':'jev','complexity':'normal'})
+        outer=self
+        self.packet_module=SimpleNamespace(
+            build_context=lambda *_a,**_k:{'context':'own context','actual_chars':11},
+            _mode_guardrails=lambda mode,action,*_a,**_k: ['Return only JSON matching the meeting response schema supplied by the launcher.'] if mode=='meeting' else ['Preserve scope.'])
+        def create(project,**kwargs):
+            self.packet.mode=kwargs['mode'];self.packet.action=kwargs['action']
+            self.packet.text='\n'.join(self.packet_module._mode_guardrails(kwargs['mode'],kwargs['action']))+'\n'+kwargs['task']
+            return self.packet
+        self.packet_module.create_task_packet=create
+        def prepare(packet):
+            self.prepared.append(packet)
+            packet.advice={'status':self.bridge_status,'workflow':'durable_research','request_id':'11111111-1111-4111-8111-111111111111',
+                           'selected_advisor':'chatgpt-personal','attached':False}
+        def acquire(**kwargs):self.acquired.append(kwargs);return {'reservation_id':'lease-own'}
+        self.modules.update({
+            'router':SimpleNamespace(infer_mode=lambda _: 'build'),
+            'packet':self.packet_module,'policy':SimpleNamespace(infer_approval_mode=lambda _: 'normal'),
+            'director_advice':SimpleNamespace(prepare_advice=prepare,attach_advice=lambda p:self.attachments.append(p)),
+            'global_resources':SimpleNamespace(acquire_reservation=acquire,
+                release_reservation=lambda **kw:self.released.append(kw)),
+            'resource_balancer':SimpleNamespace(load_resource_config=lambda:{'disabled_agents':['agy']},record_execution=lambda **kw:None),
+            'jev_director':SimpleNamespace(record_outcome=lambda *a,**kw:self.outcomes.append((a,kw))),
+            'memory':SimpleNamespace(record_execution_memory=lambda *a,**kw:None),
+        })
+        self.modules['launcher']._check_execution_authorization=lambda *a,**kw:None
+        def connect(_):
+            self.instance.client=SimpleNamespace(process=SimpleNamespace(pid=123))
+            def turn(params,eventcallback,**kwargs):
+                self.turns.append(params)
+                if self.execution_error:raise self.execution_error
+                return {'thread_id':'thread-own','turn_id':'turn-own','status':'completed','final_text':'Done'}
+            self.instance.conversation=SimpleNamespace(thread_id='thread-own',turn=turn,state={'project':'tcna','pending_turn':None})
+        active=patch.object(self.instance,'_connect',side_effect=connect);active.start();self.addCleanup(active.stop)
+        active=patch.object(agent.console_session,'load',side_effect=lambda *_:{'project':'tcna','mode':self.session_mode});active.start();self.addCleanup(active.stop)
+
+    def test_pending_bridge_does_not_launch_worker_or_acquire_worker_lease(self):
+        self.bridge_status='pending'
+        result=self.instance.run('research this topic','request-pending',emit=lambda *a,**kw:None)
+        self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[]);self.assertEqual(self.outcomes,[])
+        self.assertNotEqual(result.get('state'),'RESPONSE_READY')
+        self.assertIn('11111111-1111-4111-8111-111111111111',json.dumps(result))
+
+    def test_uncertain_bridge_does_not_launch_worker_or_claim_completion(self):
+        self.bridge_status='unknown_effect'
+        result=self.instance.run('research this topic','request-uncertain',emit=lambda *a,**kw:None)
+        self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[])
+        self.assertNotIn(result.get('state'),{'VERIFIED','RESPONSE_READY','NEEDS_REVIEW'})
+
+    def test_uncertain_bridge_followup_cannot_prepare_second_advisor_attempt(self):
+        self.bridge_status='unknown_effect'
+        self.instance.run('research this topic','request-first',emit=lambda *a,**kw:None)
+        self.assertEqual(len(self.prepared),1)
+        try:self.instance.run('continúa','request-followup',emit=lambda *a,**kw:None)
+        except agent.UnknownTurn:pass  # An explicit hold is safe until the same UUID is inspected.
+        self.assertEqual(len(self.prepared),1,'An uncertain Bridge send must not be repeated under a new request identity')
+        self.assertEqual(self.turns,[])
+
+    def test_meeting_uses_readonly_natural_response_without_missing_json_schema(self):
+        self.session_mode='meeting'
+        self.instance.run('Participant: what is our next step?','request-meeting',emit=lambda *a,**kw:None)
+        self.assertEqual(self.turns[0]['sandboxPolicy'],{'type':'readOnly'})
+        message=self.turns[0]['input'][0]['text']
+        self.assertNotIn('Return only JSON matching the meeting response schema supplied by the launcher.',message)
+
+    def test_active_meeting_short_yes_cannot_restore_previous_build_mode(self):
+        self.session_mode='meeting';self.instance.folder.mkdir(parents=True)
+        (self.instance.folder/'last-turn.json').write_text(json.dumps({'status':'completed','mode':'build','request_id':'previous-work'}))
+        self.instance.run('sí','request-meeting-yes',emit=lambda *a,**kw:None)
+        self.assertEqual(self.packet.mode,'meeting')
+        self.assertEqual(self.turns[0]['sandboxPolicy'],{'type':'readOnly'})
+
+    def test_unresolved_prior_turn_stops_before_jev_or_bridge_preparation(self):
+        self.instance.folder.mkdir(parents=True)
+        (self.instance.folder/'codex-thread.json').write_text(json.dumps({'project':'tcna','pending_turn':{'phase':'unknown','turn_id':'uncertain-own'}}))
+        with self.assertRaises(agent.UnknownTurn):self.instance.run('continue','request-retry',emit=lambda *a,**kw:None)
+        self.assertEqual(self.prepared,[]);self.assertEqual(self.turns,[]);self.assertEqual(self.acquired,[])
+
+    def test_failed_request_before_turn_does_not_count_execution_and_releases_lease(self):
+        self.execution_error=RuntimeError('synthetic pre-turn failure')
+        with self.assertRaises(RuntimeError):self.instance.run('current task','request-failure',emit=lambda *a,**kw:None)
+        self.assertEqual(self.outcomes,[]);self.assertEqual(len(self.acquired),1);self.assertEqual(len(self.released),1)
+
+
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "codex": {"logical_account": "personal", "home": null, "expected_account_id": null, "expected_email": null},
+  "agy": {"executable": null, "account_verified": false},
+  "jev": {"environment_variable": "TYPESAFE_API_KEY"},
+  "obsidian": {"mcp_command": [], "namespace": null, "verified": false},
+  "bridges": {"chatgpt_personal": {"binding_file": null, "verified": false}, "deepseek": {"binding_file": null, "verified": false}}
+}
