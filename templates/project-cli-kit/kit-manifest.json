@@ -313,7 +313,7 @@
     },
     {
       "path": "console/guarded_media.py",
-      "sha256": "6904271b8385b1aa50113eb63e3d398766d36a10d33c28d180d23737aa5dc371"
+      "sha256": "cae5e4f6c65fc244b74ddf13e2630123791c8353d21cbcb07eb9c051b602c7bb"
     },
     {
       "path": "console/guarded_tools.py",

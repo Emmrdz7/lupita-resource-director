@@ -74,7 +74,8 @@ def _plain_file(value):
         raise ValueError('An absolute local media path is required')
     if os.name == 'nt' and ':' in str(path)[len(path.drive):]:
         raise ValueError('Alternate file streams are not allowed')
-    if {part.casefold() for part in path.parts} & {'.codex', '.aws', '.ssh', '.azure', '.gnupg', '.kube', 'user data'}:
+    protected = {'.codex', '.aws', '.ssh', '.azure', '.gnupg', '.kube', 'user data'}
+    if {part.casefold() for part in path.parts} & protected:
         raise ValueError('Account and browser configuration paths are not media sources')
     # Reject links/junctions at every ancestor, including an otherwise authorized
     # alias. Authorization is for a real file, never a mutable redirection.
@@ -83,6 +84,8 @@ def _plain_file(value):
             raise ValueError('Linked media paths are not allowed')
     try:
         resolved = path.resolve(strict=True)
+        if {part.casefold() for part in resolved.parts} & protected:
+            raise ValueError('Account and browser configuration paths are not media sources')
         if not resolved.is_file():
             raise ValueError('Media source must be a regular file')
     except OSError as exc:
@@ -110,10 +113,19 @@ def authorized_path(context, value):
             or any(not isinstance(item, str) or len(item) > 4096 for item in approved)):
         raise ValueError('Invalid controller media authorization')
     if not path.is_relative_to(root):
-        # Exact-file authorization only. Do not read or enumerate other entries.
-        nominated = next((item for item in approved
-                          if os.path.normcase(os.path.abspath(item)) == os.path.normcase(str(path))), None)
-        if nominated is None or _plain_file(nominated) != path:
+        # Resolve both sides identically: Windows 8.3 spellings and the long
+        # spelling may name the same file. Every grant still passes strict link,
+        # regular-file and protected-path checks; no directory grants or reads.
+        nominated = False
+        for item in approved:
+            try:
+                candidate = _plain_file(item)
+            except (ValueError, OSError):
+                continue
+            if os.path.normcase(str(candidate)) == os.path.normcase(str(path)):
+                nominated = True
+                break
+        if not nominated:
             raise ValueError('Media path is outside the project and was not authorized by its user')
     return path
 

@@ -99,6 +99,39 @@ class GuardedMediaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not authorized'):
             self.call('view_image', {'path': str(other)})
 
+    def test_windows_short_name_grant_matches_only_the_same_canonical_file(self):
+        other = self.base / 'Media authorization fixture.png'
+        other.write_bytes(png())
+        short = str(self.base / 'MEDIAA~1.PNG')
+        plain_file = media._plain_file
+        def canonical(value):
+            return other.resolve() if str(value) == short else plain_file(value)
+        # Deterministic Windows 8.3 resolution behavior, even on CI volumes
+        # where creation of short names has been disabled.
+        with patch('guarded_media._plain_file', side_effect=canonical) as strict:
+            context = {**self.context, 'authorized_media_paths': [short]}
+            self.assertEqual(media.authorized_path(context, str(other)), other.resolve())
+            strict.assert_any_call(short)
+            context['authorized_media_paths'] = [str(other)]
+            self.assertEqual(media.authorized_path(context, short), other.resolve())
+            distinct = self.base / 'Different file.png'
+            distinct.write_bytes(png())
+            with self.assertRaisesRegex(ValueError, 'not authorized'):
+                media.authorized_path(context, str(distinct))
+
+    def test_short_name_grant_does_not_bypass_strict_link_rejection(self):
+        other = self.base / 'Media authorization fixture.png'
+        other.write_bytes(png())
+        short = str(self.base / 'LINKED~1.PNG')
+        plain_file = media._plain_file
+        def canonical(value):
+            if str(value) == short:
+                raise ValueError('Linked media paths are not allowed')
+            return plain_file(value)
+        with patch('guarded_media._plain_file', side_effect=canonical):
+            with self.assertRaisesRegex(ValueError, 'not authorized'):
+                media.authorized_path({**self.context, 'authorized_media_paths': [short]}, str(other))
+
     def test_link_and_account_configuration_paths_are_rejected_even_when_authorized(self):
         protected = self.root / '.codex' / 'private.png'
         protected.parent.mkdir()
