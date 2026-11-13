@@ -44,8 +44,8 @@ def build() -> dict:
         files.append({"path": relative, "sha256": sha256(path)})
     return {
         "schema": 1,
-        "template_version": "3.6.2",
-        "base_release": "project-cli-capabilities-3.6.2",
+        "template_version": "3.7.0",
+        "base_release": "project-cli-capabilities-3.7.0",
         "native_execution_guard_required": True,
         "default_frontend": "guarded-conversation",
         "native_agy_gateway": False,
@@ -57,5 +57,5 @@ def build() -> dict:
 if __name__ == "__main__":
     target = ROOT / "kit-manifest.json"
     target.write_text(json.dumps(build(), indent=2, ensure_ascii=False) + "\n",
-                      encoding="utf-8")
+                      encoding="utf-8", newline="\n")
     print(target)
