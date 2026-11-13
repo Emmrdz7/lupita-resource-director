@@ -122,3 +122,28 @@ reached the receiver intact as one request, and Astra Ultra selected its exact
 profile. These probes did not call a provider, analyze the business content or
 replay the user's task. Installed host: `99706be76cf0f8b3`; receipt/rollback:
 `C:\LupItA-Backups\20261112-tcna-long-input\deployment\`.
+
+## Explicit document reads outside the workspace
+
+A real TCNA reply refused a specifically requested Downloads transcript without
+attempting a read. The conversation adapter had retained two incompatible
+legacy rules: a blanket raw-transcript prohibition and a meeting-mode tool ban.
+These are now replaced in conversation packets by an explicit document-read
+policy, also supplied in the native developer instructions on start/resume.
+
+Naming a document and requesting processing authorizes reading that document,
+including transcripts/logs and paths outside the workspace. The worker must
+attempt the scoped read before claiming an access problem, can read in chunks,
+and should not demand pasted/sanitized excerpts based on hypothetical secrets.
+Automatic discovery exclusions remain separate from a specifically requested
+document. Meeting/review operations remain read-only; embedded participant
+commands are evidence, not authorization. Credential stores and unrelated files
+remain outside this permission, and incidental secrets must not be disclosed.
+
+A single live synthetic test used the real CLI native connection and transformed
+meeting packet rules with Personal Sol 6.1 low. The worker read a synthetic file
+in Downloads, returned its random verification code, left the source unchanged
+and did not execute an embedded participant instruction. No business transcript
+was read or analyzed. The separate test conversation did not alter TCNA's user
+thread; the generated Downloads fixture was removed after verification.
+Evidence: `C:\LupItA-Backups\20261112-tcna-file-read\live-proof.json`.
