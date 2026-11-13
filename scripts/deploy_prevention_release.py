@@ -11,6 +11,7 @@ import base64
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -26,7 +27,7 @@ except ImportError:
 
 
 FILES = ("project_console.py", "console_input.py", "project_agent.py",
-         "codex_conversation.py", "console_session.py", "guarded_tools.py", "guarded_command.py", "guarded_worker.py")
+         "codex_conversation.py", "agy_conversation.py", "console_session.py", "guarded_tools.py", "guarded_command.py", "guarded_worker.py")
 OPTIONAL_FILES = ("local_supervisor.py",)
 
 
@@ -150,6 +151,51 @@ def verify_host(host):
     if manifest.get("tests") != "passed":
         raise ValueError("Console was not staged from a passed build")
     return manifest
+
+
+def _source_module(repo, name):
+    """Load only this checkout's reviewed runtime without ambient module reuse."""
+    source = plain(repo) / "src/work_control"
+    package = "_release_readiness_" + _sha(str(source).encode())[:16]
+    if package not in sys.modules:
+        spec = importlib.util.spec_from_file_location(package, source / "__init__.py",
+                                                     submodule_search_locations=[str(source)])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[package] = module
+        spec.loader.exec_module(module)
+    return importlib.import_module(package + "." + name)
+
+
+def verify_agy_reentry(repo, control, host):
+    """Read-only activation evidence; never refresh a catalog or enable a pool.
+
+    Code staging remains independent from provider availability. A caller that
+    intends to expose AGY must additionally require this certificate/cached-model
+    check, while the runtime independently rechecks the same authority per turn.
+    """
+    repo, control, host = map(plain, (repo, control, host))
+    verify_host(host)
+    gate = _source_module(repo, "agy_controlled")
+    models = _source_module(repo, "agy_models")
+    accepted = gate.require_adapter_ready(root=control)
+    if digest(host / "agy_conversation.py") != accepted["adapter_sha256"]:
+        raise ValueError("Staged AGY adapter differs from the certified revision")
+    catalog = models.load_catalog(cached_only=True, root=control)
+    available = {row["id"]: row for row in catalog}
+    if not set(accepted["models"]).issubset(available):
+        raise ValueError("Certified AGY model is absent from the current local catalog")
+    for model in accepted["models"]:
+        row = available[model]
+        selected = {"agent": "agy", "model": model, "pool": row["pool"]}
+        gate.require_adapter_ready(selected, root=control)
+        models.model_arguments(model, row.get("effort"))
+    return {"adapter": accepted["adapter"], "adapter_sha256": accepted["adapter_sha256"],
+            "runtime_sha256": accepted["runtime_sha256"],
+            "acceptance_sha256": accepted["acceptance_sha256"],
+            "eligible_models": list(accepted["models"]),
+            "catalog_sha256": digest(control / "runtime/agy-models.json"),
+            "catalog_cached_only": True, "provider_calls": 0,
+            "pool_flags_changed": False, "suspensions_cleared": False}
 
 
 def build_host(repo, control, test_receipt, *, files=None):

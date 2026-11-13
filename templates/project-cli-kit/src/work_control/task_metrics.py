@@ -26,8 +26,8 @@ def provider_tokens(agent: str, stdout: str) -> dict:
         for line in stdout.splitlines():
             try: events.append(json.loads(line))
             except (ValueError,RecursionError): continue
-    if agent=='codex':
-        completions=[e for e in events if isinstance(e,dict) and e.get('type')=='turn.completed']
+    completions=[e for e in events if isinstance(e,dict) and e.get('type')=='turn.completed']
+    if agent=='codex' or (agent=='agy' and completions):
         if not completions: return {}
         # A single exec has one turn. Multiple anonymous counters may be replayed
         # cumulative snapshots, so do not sum or guess in that case.

@@ -20,14 +20,14 @@ _FINAL = {"response_received_unverified", "verified", "failed", "uncertain"}
 
 
 def require_controlled_route(selected):
-    """Native AGY owns its own tools: a headless/plan flag is not an enforceable gate.
+    """AGY is usable only through the accepted ACP/owned-executor adapter.
 
-    No boolean configuration escape hatch: a new adapter needs its own controlled
-    executor and acceptance tests before it can bypass this generic subprocess path.
-    This does not change the standalone AGY executable or user-launched sessions.
+    The launcher has no native AGY branch. A profile flag or plan mode alone
+    never grants dispatch, and the runtime checks the acceptance again.
     """
     if isinstance(selected, dict) and selected.get("agent") == "agy":
-        raise ConfigError("AGY permanece fuera de esta ruta: su ejecución nativa no permite detener cada herramienta desde el controlador. Falta un adaptador con control comprobado; no se envió la tarea.")
+        from .agy_controlled import require_adapter_ready
+        require_adapter_ready(selected)
 
 
 def packet_workflow(packet):

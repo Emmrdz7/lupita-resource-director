@@ -51,7 +51,8 @@ class AgentPolicyTests(unittest.TestCase):
 
 class FakeService:
     made=[]
-    def __init__(self,command,cwd,env,logdir):
+    def __init__(self,command,cwd,env,logdir,**kwargs):
+        self.extra=kwargs
         self.command=command;self.cwd=cwd;self.env=env;self.logdir=logdir;self.started=False;self.closed=False
         self.calls=[];self.process=SimpleNamespace(pid=123);type(self).made.append(self)
     def start(self):self.started=True
@@ -259,6 +260,122 @@ class OperationalPolicyTests(unittest.TestCase):
         self.execution_error=RuntimeError('synthetic pre-turn failure')
         with self.assertRaises(RuntimeError):self.instance.run('current task','request-failure',emit=lambda *a,**kw:None)
         self.assertEqual(self.outcomes,[]);self.assertEqual(len(self.acquired),1);self.assertEqual(len(self.released),1)
+
+
+class ControlledAgyConnections(unittest.TestCase):
+    def setUp(self):
+        ConnectionTests.setUp(self)
+        self.certified = {'runtime_path':'owned-agy.exe','account_email':'fixture@example.test'}
+        self.checks = []
+        self.modules['agy_controlled'] = SimpleNamespace(require_adapter_ready=lambda *a,**kw:
+            (self.checks.append((a,kw)) or self.certified))
+        outer=self
+        self.agy_conversations=[]
+        class AgyConversation:
+            def __init__(self,client,project,root,statepath,account_binding):
+                self.client=client;self.path=statepath;self.thread_id='agy-own'
+                self.state={'project':project,'account_binding':account_binding,'pending_turn':None}
+                outer.agy_conversations.append(self)
+            def ensure_thread(self,start,resume):self.params=(start,resume)
+        self.owned=[]
+        def owned_command(*args,**kwargs):
+            self.assertIs(kwargs['module_loader'],self.instance.module)
+            self.owned.append(args);return ['owned-agy.exe','--acp']
+        fake=SimpleNamespace(Client=FakeService,Conversation=AgyConversation,owned_command=owned_command)
+        active=patch.dict(sys.modules,{'agy_conversation':fake});active.start();self.addCleanup(active.stop)
+        self.agy={'agent':'agy','pool':'antigravity_gemini','model':'gemini-fixture-low','effort':'low'}
+
+    def test_alternating_providers_keeps_distinct_state_paths_and_only_one_client(self):
+        self.instance._connect(self.selected);codex=self.instance.conversation
+        self.instance._connect(self.agy);agy=self.instance.conversation
+        self.instance._connect(self.selected)
+        self.assertEqual(self.instance.conversation.path,codex.path)
+        self.assertTrue(all(client.closed for client in FakeService.made[:-1]))
+        self.instance._connect(self.agy)
+        self.assertEqual(self.instance.conversation.path,agy.path)
+        self.assertTrue(all(client.closed for client in FakeService.made[:-1]))
+        self.assertEqual(codex.path,self.instance.folder/'codex-thread.json')
+        self.assertEqual(agy.path,self.instance.folder/'agy-thread.json')
+        self.assertEqual(len(FakeService.made),4)
+        self.assertEqual(len(self.owned),2)
+        self.instance.close()
+        self.assertTrue(all(client.closed for client in FakeService.made))
+
+    def test_agy_identity_changes_fail_before_another_turn(self):
+        self.instance._connect(self.agy)
+        self.certified['account_email']='different@example.test'
+        with self.assertRaisesRegex(ValueError,'account changed'):
+            self.instance._connect(self.agy)
+        self.assertEqual(len(FakeService.made),1)
+
+    def test_guard_context_binds_agy_selection_to_owned_local_executor(self):
+        self.instance._active_guard={'workflow_id':'fixture-work','request_id':'fixture-request','mode':'review'}
+        self.instance._connect(self.agy)
+        context=json.loads((self.instance.folder/'guard-context.json').read_text())
+        self.assertEqual(context['selected'],self.agy)
+        self.assertEqual(context['account_home'],str(self.home))
+        self.assertEqual(context['native_runtime'],'own-codex.exe')
+        self.assertEqual(context['sandbox_policy'],{'type':'readOnly'})
+        self.assertEqual(self.agy_conversations[0].state['account_binding']['email'],'fixture@example.test')
+        self.assertEqual(self.owned[0][1],self.instance.folder/'agy-isolation')
+        self.assertIs(FakeService.made[-1].extra['module_loader'],self.instance.module)
+        self.assertIn(agent.FILE_READ_POLICY,self.agy_conversations[0].params[0]['developerInstructions'])
+        self.assertEqual(self.agy_conversations[0].params[0]['developerInstructions'],agent.conversation_instructions())
+
+
+class ControlledAgyTurns(OperationalPolicyTests):
+    def setUp(self):
+        super().setUp()
+        self.selected.update(agent='agy',pool='antigravity_gemini',model='gemini-fixture-low',effort='low')
+        self.modules['agy_controlled']=SimpleNamespace(require_adapter_ready=lambda *a,**kw:{})
+        self.incidents=[]
+        self.modules['provider_health']=SimpleNamespace(observe_acp_failure=lambda *a,**kw:self.incidents.append((a,kw)))
+
+    def test_selected_agy_uses_same_journal_and_exact_current_packet(self):
+        result=self.instance.run('Review the synthetic fixture','request-agy',emit=lambda *a,**kw:None)
+        self.assertEqual(len(self.turns),1)
+        self.assertEqual(self.turns[0]['model'],'gemini-fixture-low')
+        self.assertIn('Review the synthetic fixture',self.turns[0]['input'][0]['text'])
+        self.assertEqual(result['selected']['agent'],'agy')
+        rows=[json.loads(line) for line in (self.instance.folder/'history.jsonl').read_text().splitlines()]
+        self.assertEqual([row['event'] for row in rows],['reserved','started','returned'])
+        self.assertEqual(self.outcomes[0][0],('decision-own',))
+        self.assertEqual(self.outcomes[0][1]['usage'],{})
+
+    def test_agy_then_codex_receives_shared_history_as_reference_without_replay(self):
+        references=[]
+        self.instance.context_reader=lambda scope,project,maximum,exclude_request_id: agent.console_session.context_references(
+            self.instance.folder/'history.jsonl',project,'fixture',charbudget=maximum,exclude_request_id=exclude_request_id)
+        create=self.packet_module.create_task_packet
+        def create_with_context(project,**kwargs):
+            references.append(self.packet_module.build_context(project,max_chars=8000)['context'])
+            return create(project,**kwargs)
+        self.packet_module.create_task_packet=create_with_context
+        self.instance.run('Review the first fixture','request-agy-first',emit=lambda *a,**kw:None)
+        self.selected.update(agent='codex',pool='openai_personal',model='own-model')
+        self.packet.packet_id='packet-next'
+        self.instance.run('Review a new independent fixture','request-codex-next',emit=lambda *a,**kw:None)
+        self.assertEqual(len(self.turns),2)
+        self.assertIn('Review the first fixture',references[1])
+        self.assertIn('Done',references[1])
+        self.assertIn('NO AUTORIZACIÓN',references[1])
+        rows=[json.loads(line) for line in (self.instance.folder/'history.jsonl').read_text().splitlines()]
+        self.assertEqual([row['request_id'] for row in rows if row['event']=='returned'],['request-agy-first','request-codex-next'])
+        self.assertEqual([row['selected']['agent'] for row in rows if row['event']=='started'],['agy','codex'])
+
+    def test_unknown_agy_turn_blocks_before_director_and_other_provider(self):
+        self.instance.folder.mkdir(parents=True)
+        (self.instance.folder/'agy-thread.json').write_text(json.dumps({'project':'tcna','pending_turn':{'phase':'unknown'}}))
+        self.selected.update(agent='codex',pool='openai_personal')
+        with self.assertRaises(agent.UnknownTurn):
+            self.instance.run('different provider cannot replay','request-next',emit=lambda *a,**kw:None)
+        self.assertEqual(self.prepared,[]);self.assertEqual(self.acquired,[])
+
+    def test_unready_agy_stops_without_worker_bridge_or_usage(self):
+        self.modules['agy_controlled']=SimpleNamespace(require_adapter_ready=lambda *a,**kw:(_ for _ in ()).throw(ValueError('uncertified')))
+        with self.assertRaisesRegex(ValueError,'uncertified'):
+            self.instance.run('current task','request-unready',emit=lambda *a,**kw:None)
+        self.assertEqual(self.turns,[]);self.assertEqual(self.prepared,[]);self.assertEqual(self.outcomes,[])
 
 
 if __name__=='__main__':unittest.main()

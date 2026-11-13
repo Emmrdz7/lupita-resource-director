@@ -153,6 +153,48 @@ class GuardedWorkerTests(unittest.TestCase):
                 self.execute_fake(job)
             client.assert_not_called()
 
+    def test_agy_launcher_requires_acceptance_and_has_no_native_permission_bypass(self):
+        self.packet.route['selected'] = {'agent': 'agy', 'pool': 'antigravity_gemini',
+                                         'model': 'gemini-fixture-low', 'effort': 'low'}
+        with self.assertRaises(Exception):
+            launcher.build_command_spec(self.packet, action='launch')
+        with patch('work_control.agy_controlled.require_adapter_ready', return_value={}):
+            spec = launcher.build_command_spec(self.packet, action='launch')
+        self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
+        self.assertEqual(spec.stdin_text, self.packet.text)
+        self.assertFalse(spec.interactive)
+        self.assertNotIn('--dangerously-skip-permissions', spec.command)
+        job = guarded_worker.load_job(spec.command[spec.command.index('--job') + 1], spec.command[-1])
+        self.assertEqual(job['selected'], self.packet.route['selected'])
+
+    def test_agy_worker_uses_owned_executor_without_codex_inference_or_rerouting(self):
+        self.packet.route['selected'] = {'agent': 'agy', 'pool': 'antigravity_gemini',
+                                         'model': 'gemini-fixture-low', 'effort': 'low'}
+        ready = {'runtime_path': 'fake-agy', 'account_email': 'own@example.test'}
+        with patch('work_control.agy_controlled.require_adapter_ready', return_value=ready):
+            _, job = self.prepare()
+            conversation = Mock()
+            conversation.turn.return_value = {'status': 'completed', 'final_text': 'AGY evidence',
+                                              'usage': {'input_tokens': 20, 'output_tokens': 5, 'total_tokens': 25}}
+            fake_client = Mock()
+            with (patch.object(guarded_worker, 'bind_runtime', return_value=(ROOT, {})),
+                  patch.object(codex_accounts, 'get_account', return_value={'home': str(self.base / 'auth')}) as account,
+                  patch.object(codex_accounts, 'read_identity', return_value={'email': 'own@example.test'}),
+                  patch.object(codex_accounts, 'account_environment', return_value={}),
+                  patch.object(guarded_launch, 'native_runtime', return_value='fake-local-command-engine'),
+                  patch('agy_conversation.Conversation', return_value=conversation),
+                  patch('agy_conversation.owned_command', return_value=['fake-agy-acp']),
+                  patch('codex_conversation.Conversation', side_effect=AssertionError('No Codex model')),
+                  redirect_stdout(io.StringIO()) as output):
+                code = guarded_worker.execute(job, self.packet.text, client_factory=lambda *a: fake_client)
+            self.assertEqual(code, 0)
+            account.assert_called_once_with('personal')  # Local native executor only.
+            params = conversation.turn.call_args.args[0]
+            self.assertEqual(params['model'], 'gemini-fixture-low')
+            self.assertEqual(params['input'][0]['text'], self.packet.text)
+            self.assertEqual(json.loads(output.getvalue().splitlines()[-1])['usage']['total_tokens'], 25)
+            self.assertEqual((self.result / 'final.txt').read_text(), 'AGY evidence')
+
 
 if __name__ == '__main__':
     unittest.main()

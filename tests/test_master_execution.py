@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -141,28 +142,50 @@ class MasterExecutionTests(unittest.TestCase):
         self.assertEqual(spec.env["CODEX_HOME"], account["home"])
         self.assertFalse(spec.interactive)
 
-    def test_agy_embedded_effort_is_not_sent_twice_in_any_launch_mode(self) -> None:
+    def test_agy_model_and_effort_use_owned_worker_descriptor_in_any_launch_mode(self) -> None:
         self.packet.route['selected'].update(agent='agy', model='gemini-3.8-flash-low',
-                                             effort='low', agy_agent='flutter_a11y_agent',
-                                             execution_mode='accept-edits')
+                                             effort='low', pool='antigravity_gemini')
         for action, headless in [('ask', '0'), ('launch', '1'), ('launch', '0')]:
-            with self.subTest(action=action, headless=headless), patch.dict(os.environ, {
-                'AI_CONTROL_HEADLESS_WORKER': headless, 'AI_CONTROL_REQUIRE_SANDBOX': '1'
-            }):
+            with (
+                self.subTest(action=action, headless=headless),
+                patch.dict(os.environ, {
+                    'AI_CONTROL_HEADLESS_WORKER': headless, 'AI_CONTROL_REQUIRE_SANDBOX': '1'}),
+                # Admission is covered independently; this test checks the
+                # launch boundary after acceptance, without any provider call.
+                patch('work_control.agy_controlled.require_adapter_ready') as admission,
+            ):
                 spec = launcher.build_command_spec(self.packet, action=action)
-                self.assertNotIn('--effort', spec.command)
-                self.assertEqual(spec.command[spec.command.index('--model')+1], 'gemini-3.8-flash-low')
-                self.assertEqual(spec.command[spec.command.index('--agent')+1], 'flutter_a11y_agent')
-                self.assertIn('--sandbox', spec.command)
-                self.assertEqual(spec.interactive, action == 'launch' and headless == '0')
-                self.assertEqual(spec.command[spec.command.index('--mode')+1],
-                                 'plan' if action == 'ask' else 'accept-edits')
+                self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
+                for native_flag in ('--effort', '--model', '--agent', '--sandbox', '--dangerously-skip-permissions'):
+                    self.assertNotIn(native_flag, spec.command)
+                self.assertFalse(spec.interactive)
+                raw = Path(spec.command[spec.command.index('--job') + 1]).read_bytes()
+                self.assertEqual(spec.command[spec.command.index('--sha256') + 1], hashlib.sha256(raw).hexdigest())
+                descriptor = json.loads(raw)
+                self.assertEqual(descriptor['selected'], self.packet.route['selected'])
+                self.assertEqual(descriptor['selected']['model'], 'gemini-3.8-flash-low')
+                self.assertEqual(descriptor['selected']['effort'], 'low')
+                self.assertEqual(descriptor['action'], action)
+                self.assertEqual(descriptor['sandbox_policy']['type'],
+                                 'readOnly' if action == 'ask' else 'workspaceWrite')
+                if action == 'launch':
+                    self.assertEqual(descriptor['sandbox_policy']['writableRoots'], [str(self.workspace)])
+                self.assertEqual(spec.stdin_text, self.packet.text)
+                admission.assert_called_with(self.packet.route['selected'])
         self.assertEqual(self.packet.route['selected']['profile'], 'test-profile')
 
-    def test_agy_unsuffixed_model_retains_explicit_effort(self) -> None:
-        self.packet.route['selected'].update(agent='agy', model='fixture-custom', effort='high')
-        spec = launcher.build_command_spec(self.packet, action='ask')
-        self.assertEqual(spec.command[spec.command.index('--effort')+1], 'high')
+    def test_agy_unsuffixed_model_retains_effort_in_owned_descriptor(self) -> None:
+        self.packet.route['selected'].update(agent='agy', model='gemini-fixture', effort='high',
+                                             pool='antigravity_gemini')
+        with patch('work_control.agy_controlled.require_adapter_ready'):
+            spec = launcher.build_command_spec(self.packet, action='ask')
+        descriptor = json.loads(Path(spec.command[spec.command.index('--job') + 1]).read_text(encoding='utf-8'))
+        self.assertEqual(descriptor['selected']['model'], 'gemini-fixture')
+        self.assertEqual(descriptor['selected']['effort'], 'high')
+        self.assertEqual(descriptor['sandbox_policy'], {'type': 'readOnly'})
+        self.assertEqual(Path(spec.command[2]).name, 'guarded_worker.py')
+        self.assertNotIn('--effort', spec.command)
+        self.assertNotIn('--model', spec.command)
 
     def test_agy_startup_error_displays_the_actual_cause(self) -> None:
         error = 'invalid model selection: --effort is not supported for model gemini-3.1-pro-low'
@@ -197,8 +220,8 @@ class MasterExecutionTests(unittest.TestCase):
 
     def test_capacity_error_preserves_failure_and_never_replays(self) -> None:
         from work_control.provider_health import active_cooldown
-        model = 'gpt-oss-120b-medium'
-        self.packet.route['selected'].update(agent='agy', model=model, pool='antigravity_claude_gpt')
+        model = 'gemini-3.8-flash-low'
+        self.packet.route['selected'].update(agent='agy', model=model, effort='low', pool='antigravity_gemini')
         message = f'No capacity available for model {model} on the server'
         stdout = json.dumps({'status': 'ERROR', 'response': '', 'error': message,
                              'conversation_id': 'already-started', 'num_turns': 1,
@@ -206,7 +229,7 @@ class MasterExecutionTests(unittest.TestCase):
         stderr = 'AGY_ERROR: ' + json.dumps({'status': 'UNAVAILABLE', 'error_code': 503, 'short_error': message})
         with (
             # Exercise post-transport handling with a synthetic adapter only.
-            patch('work_control.execution_guard.require_controlled_route'),
+            patch('work_control.agy_controlled.require_adapter_ready'),
             patch('work_control.agy_models.load_catalog', return_value=[{'id': model}]),
             patch.object(launcher, '_resolve_program', return_value=['synthetic-worker']),
             patch.object(launcher.subprocess, 'run', return_value=subprocess.CompletedProcess(
@@ -227,10 +250,11 @@ class MasterExecutionTests(unittest.TestCase):
         second_run.assert_not_called()
 
     def test_capacity_persistence_failure_does_not_erase_original_error(self) -> None:
-        self.packet.route['selected'].update(agent='agy', model='gpt-oss-120b-medium')
+        self.packet.route['selected'].update(agent='agy', model='gemini-3.8-flash-low',
+                                             effort='low', pool='antigravity_gemini')
         with (
-            patch('work_control.execution_guard.require_controlled_route'),
-            patch('work_control.agy_models.load_catalog', return_value=[{'id': 'gpt-oss-120b-medium'}]),
+            patch('work_control.agy_controlled.require_adapter_ready'),
+            patch('work_control.agy_models.load_catalog', return_value=[{'id': 'gemini-3.8-flash-low'}]),
             patch('work_control.provider_health.observe_agy_failure', side_effect=launcher.ConfigError('cannot persist')),
             patch.object(launcher, '_resolve_program', return_value=['synthetic-worker']),
             patch.object(launcher.subprocess, 'run', return_value=subprocess.CompletedProcess(

@@ -46,6 +46,10 @@ def database(root=None, *, write=False):
                 project TEXT NOT NULL, workflow_id TEXT NOT NULL, operation_id TEXT NOT NULL,
                 state TEXT NOT NULL, reason TEXT NOT NULL, observed_at REAL NOT NULL,
                 PRIMARY KEY(project, workflow_id))""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS provider_incidents (
+                agent TEXT NOT NULL, account_key TEXT NOT NULL, packet_id TEXT NOT NULL,
+                observed_at REAL NOT NULL, reason TEXT NOT NULL, evidence_sha256 TEXT NOT NULL,
+                PRIMARY KEY(agent, account_key))""")
         else:
             connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)
         connection.row_factory = sqlite3.Row

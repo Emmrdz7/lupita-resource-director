@@ -10,7 +10,9 @@ def catalog(project):
     from .codex_accounts import expand_routing
     from .resource_balancer import load_resource_config
     from .jev_director import operational_candidates
-    routing = expand_routing(load_routing())
+    from .router import filter_controlled_agy
+    from .provider_health import apply_cooldowns
+    routing = filter_controlled_agy(apply_cooldowns(expand_routing(load_routing())), refresh=False)
     usage = load_usage()
     try:
         from .quota_projection import overlay_service_quotas

@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.4.0",
-  "base_release": "project-cli-capabilities-3.4.0",
+  "template_version": "3.5.0",
+  "base_release": "project-cli-capabilities-3.5.0",
   "native_execution_guard_required": true,
   "default_frontend": "guarded-conversation",
   "native_agy_gateway": false,
@@ -54,6 +54,14 @@
     {
       "path": "src/work_control/acceptance.py",
       "sha256": "8a0744759e40c1eb344ad2d0f686020a887dbcbfad780d628e3ecdd321091ef4"
+    },
+    {
+      "path": "src/work_control/agy_controlled.py",
+      "sha256": "5f4dcb7592f55c89270980ae48adb28c915538bf50628e557db18aead8606399"
+    },
+    {
+      "path": "src/work_control/agy_models.py",
+      "sha256": "c77eeb3822d4b10da478fc26a08a2d3089278b7a08d10fbbdcf1defe36bd7601"
     },
     {
       "path": "src/work_control/authority.py",
@@ -113,7 +121,7 @@
     },
     {
       "path": "src/work_control/execution_guard.py",
-      "sha256": "a411755275ae1d5fffe829ccd23e22503a7bcbdc6fa46cdb4b75fffbece9ea65"
+      "sha256": "c3ea722bd043f381eb0fa77931c6783e8d9fd46c50ddd4c2654e13283bd524dc"
     },
     {
       "path": "src/work_control/frontdoor_dispatch.py",
@@ -125,11 +133,11 @@
     },
     {
       "path": "src/work_control/guard_state.py",
-      "sha256": "ed6646b4ccd276d54080865edab182515f0ee65c371caeefb4fa26c29f797249"
+      "sha256": "0ddd60d53a57fbab519e494f8dc84cdfde263d7c4478c5b8892af4bcffa11d5c"
     },
     {
       "path": "src/work_control/guarded_launch.py",
-      "sha256": "633acfa050faaf640644cdc17881000c251ec635d37a80c5294c055678f12e52"
+      "sha256": "5da388baf7fe76805d7ba80c227a6c258d6ca36190bcfb394cf1033c879eaf3a"
     },
     {
       "path": "src/work_control/indexer.py",
@@ -157,7 +165,7 @@
     },
     {
       "path": "src/work_control/launcher.py",
-      "sha256": "34dcd3f1c2fcc3e0ef23dca5b3dab7d56f350ac82b417fd3329133f201bcab79"
+      "sha256": "2fdc3b9a637ab6b6cc2714bcea5dc3b8317f155ed52152a64f0f989254768183"
     },
     {
       "path": "src/work_control/locks.py",
@@ -213,7 +221,7 @@
     },
     {
       "path": "src/work_control/provider_health.py",
-      "sha256": "784e6f5e05ebf1975e5c54fd9570596289168cdd01bd536da9499bf5fa21667d"
+      "sha256": "2116ef12116c87f695971b37af69c613e59fcc4659866da5a9401ab5b6f88994"
     },
     {
       "path": "src/work_control/quota_projection.py",
@@ -229,7 +237,7 @@
     },
     {
       "path": "src/work_control/resource_menu.py",
-      "sha256": "1f2cee1b7cbfb6cfa6100049768f71fa49b75711e6454b759ad1d5847f03db6a"
+      "sha256": "f64d433b8697ac6118d693006d2079f2e615580f333a7458c1e99be0fcb562f7"
     },
     {
       "path": "src/work_control/resource_override.py",
@@ -237,7 +245,7 @@
     },
     {
       "path": "src/work_control/router.py",
-      "sha256": "43f7f8ec3012dce585b170ede5f94e704eeeaca0ea67e1ceb99fcf157cf93f7f"
+      "sha256": "ada6480c2889469f9ce0adc2b7e83f5890cc3d8d026d00b9e1e631904402c780"
     },
     {
       "path": "src/work_control/security.py",
@@ -249,7 +257,7 @@
     },
     {
       "path": "src/work_control/task_metrics.py",
-      "sha256": "d3823266aa1c8130d7d4553750795baee77f561d8c35e9d42d348116521b05fb"
+      "sha256": "357a16be6c46634294f6c5050f97b2f4b5429bb35de7dd40a6b273a549d9a59e"
     },
     {
       "path": "src/work_control/task_store.py",
@@ -276,6 +284,10 @@
       "sha256": "de00b92120bd464da5283607886585f0cba871e2b86fab1bd3188e974630bafc"
     },
     {
+      "path": "console/agy_conversation.py",
+      "sha256": "bf5906bdeb41885233faa0c967d914a4be8d0093c08f204745419b3bff415413"
+    },
+    {
       "path": "console/codex_conversation.py",
       "sha256": "842b7853013be0bf7955a596b2a3bdcfd3a3bcdb7f4ffdfa1dac31d1122bfd83"
     },
@@ -297,15 +309,15 @@
     },
     {
       "path": "console/guarded_worker.py",
-      "sha256": "29e7177c50670ea1517108fadc7e44c2683e59501088615568d3ab7a32296ee2"
+      "sha256": "88a55f393b609ef44e1f3ea016f3eed5565eb5a2bf48ace76134b191410f9836"
     },
     {
       "path": "console/project_agent.py",
-      "sha256": "4f42a20f8106fb932fdf18ece4f65b998ceb4b3fb5149793e3157e762c1f9117"
+      "sha256": "336fd4827254cb6776133eb72e7e034aaad10253e9f6e2f40143a9b190a5a894"
     },
     {
       "path": "console/project_console.py",
-      "sha256": "f1a12639580bc76acaaef9c65943d1e9d725ed9264977e1b5960c116c8b87d13"
+      "sha256": "73dc66346db4148c3afbc720379606fffedfe45d803c5aa9cb8cf24f5ccf05fd"
     }
   ]
 }

@@ -93,7 +93,7 @@ def kit_files(kit):
               'chat/session-runtime/session_launcher.py',
               'console/project_console.py','console/project_agent.py','console/console_input.py',
               'console/codex_conversation.py','console/console_session.py',
-              'console/guarded_tools.py','console/guarded_command.py','console/guarded_worker.py'}
+              'console/guarded_tools.py','console/guarded_command.py','console/guarded_worker.py','console/agy_conversation.py'}
     if not required.issubset(paths) or manifest.get('native_execution_guard_required') is not True:
         raise ProvisionError('Kit is incomplete or lacks the native execution guard')
     return manifest,result

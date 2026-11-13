@@ -269,6 +269,40 @@ def _cost_rank(cost_class: str, complexity: str, mode: str) -> int:
     return order.get(value, 1)
 
 
+def filter_controlled_agy(routing: dict, *, refresh: bool = True) -> dict:
+    """Only certified isolated AGY models are offered to Jev in every CLI.
+
+    This never enables profiles, lifts suspensions or selects a worker. Menus
+    use refresh=False, so opening /command cannot start any provider process.
+    """
+    rows = routing.get("profiles", {})
+    if not any(isinstance(row, dict) and row.get("agent") == "agy" and row.get("enabled", True)
+               for row in rows.values()):
+        return routing
+    from .guard_state import shared_root
+    from .agy_models import load_catalog, filter_available_profiles
+    root = shared_root()
+    try:
+        from .agy_controlled import require_adapter_ready
+        certified = require_adapter_ready(root=root)
+        if 'agy' in {str(name).lower() for name in (load_resource_config() or {}).get('disabled_agents', [])}:
+            raise ConfigError("AGY remains disabled")
+        approved = set(certified['models'])
+        catalog = [row for row in load_catalog(cached_only=not refresh, root=root) if row['id'] in approved]
+    except (ConfigError, OSError, ImportError, ValueError, KeyError, TypeError):
+        catalog = []
+    result = filter_available_profiles(routing, catalog)
+    for row in result.get("profiles", {}).values():
+        if isinstance(row, dict) and row.get("agent") == "agy":
+            # Isolated adapter owns its own agent. Historical custom personas
+            # cannot silently become a different uncustomized worker.
+            if row.get('agy_agent'):
+                row['enabled'] = False
+            if not row.get('enabled', True):
+                row['adapter_status'] = 'unavailable'
+    return result
+
+
 def select_route(
     project: str,
     mode: str,
@@ -366,7 +400,7 @@ def select_route(
     else:
         routing, usage, vendor_pools = vendor_routing, vendor_usage, vendor_catalog
     from .provider_health import apply_cooldowns
-    routing = apply_cooldowns(routing)
+    routing = filter_controlled_agy(apply_cooldowns(routing))
     modes = routing.get("modes", {})
     profiles = routing.get("profiles", {})
 

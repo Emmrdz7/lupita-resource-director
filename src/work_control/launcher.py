@@ -321,51 +321,15 @@ def build_command_spec(packet: TaskPacket, *, action: str) -> CommandSpec:
             stdin_text += _capability_context(capabilities)
 
     elif agent == "agy":
-        from .agy_models import model_arguments
-        model_args = model_arguments(model, selected.get("effort"))
-        execution_mode = str(selected.get("execution_mode") or "plan")
-        agy_agent = str(selected.get("agy_agent") or "").strip()
-        if action_name == "ask" or headless_worker:
-            worker_mode = "plan" if action_name == "ask" else execution_mode
-            command = [
-                "agy",
-                "-p",
-                _local_packet_prompt(packet),
-                *model_args,
-                "--mode",
-                worker_mode,
-                "--output-format",
-                "json",
-                "--disable-slash-commands",
-            ]
-            if agy_agent:
-                command += ["--agent", agy_agent]
-            if action_name == "ask":
-                command += ["--sandbox"]
-            elif os.environ.get("AI_CONTROL_REQUIRE_SANDBOX") == "1":
-                command += ["--sandbox"]
-            else:
-                # Gateway workers are non-interactive. Business-impacting
-                # operations remain constrained by work.ps1 task policy and
-                # browser guardrails, while local execution does not pause.
-                command += ["--dangerously-skip-permissions"]
-            timeout_seconds = int(load_launch().get("headless_timeout_seconds", 1200))
-            command += ["--print-timeout", f"{timeout_seconds}s"]
-            if packet.mode == "meeting":
-                command += ["--json-schema", str(_schema_path("meeting-response.json"))]
-        else:
-            command = [
-                "agy",
-                "-i",
-                _local_packet_prompt(packet),
-                *model_args,
-                "--mode",
-                execution_mode,
-                "--sandbox",
-            ]
-            if agy_agent:
-                command += ["--agent", agy_agent]
-            interactive = True
+        # Same owned executor as Codex; AGY has no native execution branch.
+        from .agy_controlled import require_adapter_ready
+        from .guarded_launch import prepare_worker
+        require_adapter_ready(selected)
+        command, final_path = prepare_worker(packet, action=action_name, result_dir=result_dir,
+                                             settings=load_launch())
+        final_output_path = Path(final_path)
+        stdin_text = packet.text
+        interactive = False
 
     elif agent == "glab-duo":
         workflow_type = str(

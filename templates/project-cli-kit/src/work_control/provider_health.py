@@ -161,6 +161,8 @@ def require_available(selected, *, root=None, now=None):
     suspension = active_suspension(selected, root=root)
     if suspension:
         raise ConfigError("AGY: cuenta suspendida por el proveedor; llamadas detenidas en todas las CLI. Sin reintento ni cambio automático de cuenta.")
+    if active_incident(selected, root=root):
+        raise ConfigError("AGY: un rechazo del conector requiere revisión; llamadas detenidas en todas las CLI. Evidencia conservada, sin reintento ni cambio de cuenta.")
     if isinstance(selected, dict) and selected.get("agent") == "agy" and active_cooldown(selected, now=now, root=root):
         raise ConfigError("AGY: modelo temporalmente excluido por falta de capacidad; Jev debe elegir otro recurso")
 
@@ -210,6 +212,57 @@ def active_cooldown(selected, now=None, *, root=None) -> dict | None:
     return None
 
 
+def observe_acp_failure(selected, error, packet_id, now=None, *, root=None):
+    """Classify only structured errors on the owned AGY RPC response channel.
+
+    Tool results, model messages, arbitrary exception strings and unknown RPC
+    envelopes never become provider suspensions. Unknown failures still retain
+    the caller's durable workflow hold and are never automatically retried.
+    """
+    if (getattr(error, 'provider', None) != 'agy'
+            or getattr(error, 'source', None) != 'authenticated-acp-jsonrpc-error'
+            or getattr(error, 'method', None) not in {'session/prompt', 'session/new', 'session/load', 'session/set_model'}):
+        return None
+    envelope = getattr(error, 'error', None)
+    if (not isinstance(envelope, dict) or type(envelope.get('code')) is not int
+            or not isinstance(selected, dict) or selected.get('agent') != 'agy'):
+        return None
+    data = envelope.get('data')
+    native = data.get('providerError') if isinstance(data, dict) else None
+    # This deliberately reuses the corroborated native schema, not free-form
+    # substring matching of an unverified ACP message or tool response.
+    if isinstance(native, dict):
+        stdout = json.dumps({'status': 'ERROR', 'error': native.get('message')})
+        stderr = 'AGY_ERROR: ' + json.dumps({
+            'status': native.get('status'), 'error_code': native.get('code'),
+            'retryable': native.get('retryable'), 'short_error': native.get('message')})
+        classified = observe_agy_failure(selected, 3, stdout, stderr, packet_id, now, root=root)
+        if classified:
+            return classified
+    # The provider's actual rejection format can change. Preserve an opaque
+    # connector hold rather than infer "ToS", silently retry or rotate accounts.
+    row = {'agent': 'agy', 'account_key': account_key(selected), 'packet_id': _identifier(packet_id),
+           'observed_at': _clock(now), 'reason': 'provider_rpc_requires_review',
+           'evidence_sha256': hashlib.sha256(json.dumps(envelope, sort_keys=True).encode()).hexdigest()}
+    with database(root, write=True) as conn:
+        conn.execute('INSERT OR IGNORE INTO provider_incidents VALUES(?,?,?,?,?,?)',
+                     tuple(row[key] for key in ('agent', 'account_key', 'packet_id', 'observed_at', 'reason', 'evidence_sha256')))
+    return active_incident(selected, root=root)
+
+
+def active_incident(selected, *, root=None):
+    if not isinstance(selected, dict) or selected.get('agent') != 'agy':
+        return None
+    key = account_key(selected)
+    with database(root) as conn:
+        if conn is None or not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_incidents' AND type='table'").fetchone():
+            return None
+        for row in conn.execute("SELECT * FROM provider_incidents WHERE agent='agy'"):
+            if row['account_key'] == key or 'unverified-shared' in (key, row['account_key']):
+                return {**dict(row), 'execution_uncertain': True, 'expires_at': None}
+    return None
+
+
 def apply_cooldowns(routing, now=None, *, root=None) -> dict:
     stamp = _clock(now)
     active = {_key(row) for row in _read(stamp, root)["cooldowns"] if row["expires_at"] > stamp}
@@ -218,6 +271,8 @@ def apply_cooldowns(routing, now=None, *, root=None) -> dict:
         if isinstance(profile, dict):
             if active_suspension(profile, root=root):
                 profile.update(enabled=False, provider_status="account_suspended")
+            elif active_incident(profile, root=root):
+                profile.update(enabled=False, provider_status="provider_rpc_requires_review")
             elif _key(profile) in active:
                 profile["enabled"] = False
     return result

@@ -7,6 +7,7 @@
 /releases/project-cli-capabilities-3.0.0/** -text
 /releases/project-cli-capabilities-3.1.0/** -text
 /releases/project-cli-capabilities-3.4.0/** -text
+/releases/project-cli-capabilities-3.5.0/** -text
 # These host modules are copied byte-for-byte into the sealed console template.
 # Match its preserved blobs even on Windows runners with core.autocrlf=true.
 /scripts/project_console.py -text

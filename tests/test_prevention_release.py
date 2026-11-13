@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
 from types import SimpleNamespace, ModuleType
 import unittest
 from unittest.mock import patch, Mock
@@ -329,7 +330,7 @@ class PreventionReleaseTests(unittest.TestCase):
         sessions = ModuleType("console_session")
         console = self.release / "console"
         console.mkdir()
-        for name in ("guarded_tools.py", "guarded_command.py", "guarded_worker.py"):
+        for name in ("guarded_tools.py", "guarded_command.py", "guarded_worker.py", "agy_conversation.py"):
             (console / name).write_text("# guarded fixture", encoding="utf-8")
         launcher = {"__file__": str(self.release / "project_launcher.py"), "__name__": "fixture_launcher"}
         with (patch.dict(sys.modules, {"work_control": package, "work_control.config": config,
@@ -345,6 +346,70 @@ class PreventionReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no native fallback"):
                 launcher["main"]()
         frontend.main.assert_called_once()
+
+    def certified_agy_fixture(self):
+        repo = self.base / "certified-repo"
+        source = repo / "src/work_control"
+        source.mkdir(parents=True)
+        (source / "__init__.py").write_text("", encoding="utf-8")
+        (source / "config.py").write_text("from pathlib import Path\nclass ConfigError(RuntimeError): pass\ndef control_root(): return Path('.')\n", encoding="utf-8")
+        (source / "guard_state.py").write_text("from pathlib import Path\ndef shared_root(root=None): return Path(root).resolve()\n", encoding="utf-8")
+        (source / "codex_accounts.py").write_text("def normalized_email(value): return value.casefold() if isinstance(value, str) and '@' in value else None\n", encoding="utf-8")
+        for name in ("agy_controlled.py", "agy_models.py"):
+            (source / name).write_bytes((ROOT / "src/work_control" / name).read_bytes())
+        runtime = self.base / "agy-inert.exe"
+        runtime.write_bytes(b"not an executable; hash fixture only")
+        approved = self.base / "approved-adapter.py"
+        approved.write_bytes((self.host / "agy_conversation.py").read_bytes())
+        model = "gemini-3.8-flash-low"
+        gate = deploy._source_module(repo, "agy_controlled")
+        proof = self.base / "accepted-agy.json"
+        write(proof, {"adapter": gate.ADAPTER, "account_email": "fixture@example.invalid", "adapter_sha256": snap.digest(approved),
+                      "runtime_sha256": snap.digest(runtime), "eligible_models": [model],
+                      "checks": {key: True for key in gate.REQUIRED_CHECKS}})
+        write(self.control / "config/agy-controlled.json", {
+            "schema": 1, "adapter": gate.ADAPTER, "account_email": "fixture@example.invalid", "adapter_path": str(approved),
+            "adapter_sha256": snap.digest(approved), "runtime_path": str(runtime),
+            "runtime_sha256": snap.digest(runtime), "acceptance_path": str(proof),
+            "acceptance_sha256": snap.digest(proof), "models": [model]})
+        write(self.control / "runtime/agy-models.json", {"version": 1, "fetched_at": time.time(), "models": [
+            {"id": model, "label": "Gemini Flash Low", "effort": "low", "pool": "antigravity_gemini"}]})
+        return repo, model
+
+    def test_agy_readiness_requires_certificate_fresh_catalog_and_exact_host_bytes(self):
+        repo, model = self.certified_agy_fixture()
+        before = self.history.read_bytes()
+        configs = {p: p.read_bytes() for p in (self.control / "config/agy-controlled.json",
+                                               self.control / "runtime/agy-models.json")}
+        with patch("subprocess.run", side_effect=AssertionError("Provider process must not start")):
+            report = deploy.verify_agy_reentry(repo, self.control, self.host)
+        self.assertEqual(report["eligible_models"], [model])
+        self.assertTrue(report["catalog_cached_only"])
+        self.assertFalse(report["pool_flags_changed"])
+        self.assertEqual(self.history.read_bytes(), before)
+        for path, raw in configs.items():
+            self.assertEqual(path.read_bytes(), raw)
+
+    def test_agy_readiness_rejects_stale_catalog_without_refreshing(self):
+        repo, _ = self.certified_agy_fixture()
+        cache = self.control / "runtime/agy-models.json"
+        value = json.loads(cache.read_text())
+        value["fetched_at"] = time.time() - 3600
+        write(cache, value)
+        with patch("subprocess.run", side_effect=AssertionError("No refresh permitted")):
+            with self.assertRaisesRegex(RuntimeError, "No fresh local AGY catalog"):
+                deploy.verify_agy_reentry(repo, self.control, self.host)
+
+    def test_agy_readiness_rejects_unaccepted_staged_adapter(self):
+        repo, _ = self.certified_agy_fixture()
+        adapter = self.host / "agy_conversation.py"
+        adapter.write_bytes(b"# another adapter revision")
+        manifest_path = self.host / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["files"][adapter.name] = snap.digest(adapter)
+        write(manifest_path, manifest)
+        with self.assertRaisesRegex(ValueError, "differs from the certified revision"):
+            deploy.verify_agy_reentry(repo, self.control, self.host)
 
     def test_stage_rejects_stale_or_missing_test_evidence(self):
         receipt = self.base / "build-receipt.json"
