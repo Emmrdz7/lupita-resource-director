@@ -62,7 +62,7 @@ def main():
     os.environ['AI_CONTROL_PROJECT_CONFIG_DIR'] = descriptor['config_dir']
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
     console = release / 'console'
-    if any(not (console / name).is_file() for name in ('guarded_tools.py', 'guarded_command.py', 'guarded_worker.py', 'agy_conversation.py')):
+    if any(not (console / name).is_file() for name in ('guarded_tools.py', 'guarded_command.py', 'guarded_worker.py', 'agy_conversation.py', 'console_display.py', 'console_live.py')):
         raise RuntimeError('Protected console payload is incomplete; no native fallback is permitted')
     sys.path.insert(0, str(console))
     import project_console

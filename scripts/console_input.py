@@ -154,7 +154,9 @@ class PromptSessionEditor:
         from prompt_toolkit.history import FileHistory
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.keys import Keys
+        from prompt_toolkit.styles import Style
         self.status = 'Enter: enviar · Alt+Enter: nueva línea · pegar: revisar antes de enviar'
+        self.display = None
         bindings = KeyBindings()
 
         @bindings.add(Keys.BracketedPaste)
@@ -203,8 +205,30 @@ class PromptSessionEditor:
         self.session = PromptSession(
             multiline=True, key_bindings=bindings, history=FileHistory(str(history_path)),
             enable_history_search=True, complete_while_typing=False,
-            bottom_toolbar=lambda: self.status, input=input, output=output,
+            bottom_toolbar=self.toolbar, input=input, output=output,
+            refresh_interval=.25,
+            style=Style.from_dict({'bottom-toolbar': 'bg:#101722 fg:#e6edf3',
+                                   'bottom-toolbar.text': 'bg:#101722 fg:#e6edf3'}),
         )
+
+    def toolbar(self, status=None):
+        status = self.status if status is None else status
+        if self.display is None: return status
+        from prompt_toolkit.formatted_text import ANSI
+        size = self.session.app.output.get_size()
+        panel = self.display.render(width=max(20, size.columns - 1))
+        if hasattr(self.display, 'selection_line'):
+            panel = self.display.selection_line(width=max(20, size.columns - 1)) + '\n' + panel
+        # Keep input visible on a short terminal. /usage retains the full view.
+        lines = panel.splitlines()
+        available = max(2, size.rows - 7)
+        if len(lines) > available:
+            lines = lines[:available - 1] + ['Más bolsas: /usage · amplía la ventana para ver todo']
+        return ANSI('\n'.join(lines) + '\n\x1b[0m' + status)
+
+    def working(self):
+        from console_live import WorkView
+        return WorkView(self.session.app.output, lambda: self.toolbar('Trabajando · Ctrl+C: cancelar'))
 
     def cancel_input(self):
         app=self.session.app

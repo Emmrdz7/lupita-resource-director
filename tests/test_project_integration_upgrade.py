@@ -31,7 +31,7 @@ class ProjectIntegrationUpgradeTests(unittest.TestCase):
         required += ["project_director_hook.py", "chat/session-runtime/session_launcher.py",
                      "chat/session-runtime/remote_registry.py"]
         required += ["console/" + name + ".py" for name in (
-            "project_console", "console_input", "project_agent", "codex_conversation", "console_session",
+            "project_console", "console_input", "console_display", "console_live", "project_agent", "codex_conversation", "console_session",
             "guarded_tools", "guarded_command", "guarded_worker", "agy_conversation")]
         entries = []
         for relative in required:
