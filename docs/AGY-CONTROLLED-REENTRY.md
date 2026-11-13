@@ -1,6 +1,6 @@
-# Controlled AGY re-entry (3.5)
+# Controlled AGY re-entry (3.6)
 
-AGY Gemini returns through an isolated ACP session. Jev selects the worker; the programmatic director remains shadow and cannot promote itself. Codex Personal remains available when the AGY certificate, binary or catalogue is unavailable. A manual AGY selection fails explicitly rather than silently choosing a different model.
+AGY uses an isolated ACP session. Version 3.6 extends controller admission from accepted Gemini models to separately accepted Claude/GPT models; packaging alone does not enable those models. Jev selects the worker; the programmatic director remains shadow and cannot promote itself. Codex Personal remains available when the AGY certificate, binary or catalogue is unavailable. A manual AGY selection fails explicitly rather than silently choosing a different model.
 
 ## Execution boundary
 
@@ -24,16 +24,16 @@ The adapter is admitted only with a hash-bound local acceptance receipt, install
 
 This rollout covers Master, TCNA, RPMINC, PERSONAL, Station, Smurfit and the empty project factory. TRR is not deployed. No Azure actions, customer task replay or business queries are part of acceptance.
 
-A synthetic test observed Jev choose Gemini 3.8 Flash Low over Codex Sol 6.1 Low for economy. Separately, the actual AGY adapter read a synthetic file through the real owned executor, returned a matching independently checked hash and reloaded the same session with zero new prompts. An actual native nonzero-exit test blocked the next command. Permission rejection, account binding, cross-project holds, tampering, provider-switch continuity and uncertain-send behavior are covered by offline tests. These are scoped acceptance checks, not a benchmark or a guarantee of every future task.
+Historical 3.5 acceptance: a synthetic test observed Jev choose Gemini 3.8 Flash Low over Codex Sol 6.1 Low for economy. Separately, the actual AGY adapter read a synthetic file through the real owned executor, returned a matching independently checked hash and reloaded the same session with zero new prompts. An actual native nonzero-exit test blocked the next command. Permission rejection, account binding, cross-project holds, tampering, provider-switch continuity and uncertain-send behavior are covered by offline tests. These are scoped acceptance checks, not a benchmark or a guarantee of every future task. They do not establish Claude/GPT acceptance. During 3.6 preparation, separate Sonnet, Opus and GPT-OSS canaries each returned the expected owned-tool result and resumed the same session without replay. Each sent one synthetic prompt; each resume sent zero additional prompts. That evidence covers the tested variants, not every reasoning level. Final certificate review and the 3.6 deployment remain pending at this checkpoint.
 
 Private evidence is retained under `C:\LupItA-Backups\20261113-agy-reentry`; it is not included in the portable template or Git artifact. Deployments preserve and compare context/history/thread hashes and keep rollback code/configuration separate from user history.
 
-## Provider limitation
+## Official ACP access change and local admission
 
-Google documents Gemini as available to every ACP client. Third-party models are offered only to named editor clients; LupItA does not impersonate an editor. AGY Claude/GPT profiles therefore remain excluded from this adapter.
+The dated [official CLI changelog](https://antigravity.google/docs/changelog), version 1.5.1 of November 5, 2026, expands ACP access to the account's available models for every ACP client. Its previous fixed-editor restriction no longer describes that release. The [ACP guide](https://antigravity.google/docs/ide/extensions/acp) still describes that older restriction. For pinned AGY 1.5.7, the dated release change is the basis for testing account eligibility with the honest LupItA identity; it is not evidence that a particular account or model has passed acceptance.
 
-- https://antigravity.google/docs/ide/extensions/acp
-- https://antigravity.google/docs/build-plugins/
-- https://antigravity.google/docs/changelog
+The candidate set is Claude Sonnet 5.5 at Low, Medium and High, Claude Opus 5.5 at Low, Medium and High (six variants), and GPT-OSS 120B Medium. The live catalogue and per-session advertisement must contain each exact model ID before use. These candidates use the same isolated transport and owned-tool boundary as Gemini. No IDE identity, unrestricted native CLI, account rotation or native-tool fallback is introduced. The unchanged transport continues to identify its own implementation revision as 3.5.0; this is independent of the 3.6.0 controller/package version and preserves its accepted byte hash.
 
-Further rollouts must use the sealed 3.5 kit and pass local acceptance on the target machine. A copied configuration is not a certificate for another account or executable.
+Google's [model documentation](https://antigravity.google/docs/models/) states a November 18, 2026 retirement for GPT-OSS 120B and Claude 4.6. LupItA uses the conservative local cutoff `2026-11-18T00:00:00Z` for GPT-OSS; the provider's date does not assert that exact UTC hour. The certificate and acceptance proof must bind the same `model_not_after` value. Eligibility ends at the deadline, and missing, mismatched or expired retirement evidence cannot authorize GPT-OSS. Claude 4.6 is not part of this candidate set. The retirement date is not applied to Claude 5.5.
+
+Further rollouts must use the sealed 3.6 kit and pass local acceptance on the target machine. A copied configuration is not a certificate for another account or executable. See [3.6 preparation and acceptance status](RELEASE-3.6-AGY-THIRD-PARTY.md); an artifact or successful offline test is not proof of a provider response or deployment.

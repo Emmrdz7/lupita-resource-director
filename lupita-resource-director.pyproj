@@ -493,5 +493,12 @@
     <Content Include="releases\project-cli-capabilities-3.5.0\project-cli-capabilities-3.5.0.zip" />
     <Content Include="releases\project-cli-capabilities-3.5.0\project-cli-capabilities-3.5.0.zip.sha256" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="docs\AGY-CONTROLLED-REENTRY.md" />
+    <Content Include="docs\RELEASE-3.6-AGY-THIRD-PARTY.md" />
+    <Content Include="releases\project-cli-capabilities-3.6.0\manifest.json" />
+    <Content Include="releases\project-cli-capabilities-3.6.0\project-cli-capabilities-3.6.0.zip" />
+    <Content Include="releases\project-cli-capabilities-3.6.0\project-cli-capabilities-3.6.0.zip.sha256" />
+  </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
 </Project>
