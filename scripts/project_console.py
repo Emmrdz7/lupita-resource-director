@@ -7,7 +7,7 @@ are preserved for inspection and never resumed or resent automatically.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import importlib
@@ -30,6 +30,12 @@ except ImportError:
 
 IDS = frozenset({'rpminc', 'personal', 'station', 'tcna', 'smurfit'})
 MAX_OUTPUT = 2 * 1024 * 1024
+
+
+def create_display(descriptor, release, control):
+    # UI imports stay out of guarded workers that import this module's helpers.
+    from console_display import ConsoleDisplay
+    return ConsoleDisplay(descriptor, release, control)
 
 
 def stamp():
@@ -372,12 +378,17 @@ def main(argv=None):
     configure(descriptor, release)
     folder = scope / 'runtime/recovery-console'
     with console_lock(folder):
-        print('LupItA ' + descriptor['id'].upper() + ' · listo', flush=True)
+        display = create_display(descriptor, release, args.control)
+        print(display.header(), flush=True)
         if pool_backends['agy']=='unavailable':
             print('AGY no disponible; Jev conserva los otros recursos habilitados.',flush=True)
         print('Pregunta, conversa o pide una tarea. Enter: enviar · Alt+Enter: salto · /help',flush=True)
         editor = build_editor(folder / 'input-history')
+        # The reviewed-message editor remains the sole owner of keyboard input.
+        from console_input import PromptSessionEditor
+        if isinstance(editor, PromptSessionEditor): editor.display = display
         verbose = False
+        active_view = None
         agent = None
         operating = Path(descriptor['config_dir'])/'console.json'
         conversational=operating.exists() and json.loads(operating.read_text(encoding='utf-8')).get('backend')=='conversation'
@@ -385,7 +396,7 @@ def main(argv=None):
             from project_agent import ProjectAgent
             import console_session
             agent=ProjectAgent(descriptor,scope,release,module,read_context)
-        def local_approval(event):
+        def approval_prompt(event):
             method=event.get('method','');params=event.get('params') or {}
             if not sys.stdin.isatty():
                 if method=='item/permissions/requestApproval':return {'permissions':{},'scope':'turn'}
@@ -407,6 +418,9 @@ def main(argv=None):
             accepted=choice in {'s','sí','si','y','yes'}
             if method=='item/permissions/requestApproval':return {'permissions':params.get('permissions',{}) if accepted else {},'scope':'turn'}
             return {'decision':'accept' if accepted else 'decline'}
+        def local_approval(event):
+            with active_view.suspended() if active_view else nullcontext():
+                return approval_prompt(event)
         while True:
             try:text = read_message(editor, '\n' + descriptor['id'].upper() + '> ')
             except EOFError:
@@ -437,7 +451,8 @@ def main(argv=None):
                         print(json.dumps(row,ensure_ascii=False))
                 continue
             if local == '/usage':
-                cached_panel(descriptor, release);continue
+                print(display.render(width=max(40, __import__('shutil').get_terminal_size().columns - 1)))
+                continue
             if local == '/logs':
                 files=sorted((folder/'requests').glob('*/stderr.log'),key=lambda p:p.stat().st_mtime)
                 print('\n'.join(files[-1].read_text(encoding='utf-8',errors='replace').splitlines()[-35:]) if files else 'Sin diagnósticos.')
@@ -457,9 +472,15 @@ def main(argv=None):
                 control=module(release,'meeting_policy').meeting_control(text)
                 if control:console_session.set_mode(scope/'runtime',descriptor['id'],control)
                 print('Trabajando…',flush=True)
-                try:agent.run(text,uuid.uuid4().hex,approval=local_approval)
+                try:
+                    with editor.working() if isinstance(editor, PromptSessionEditor) else nullcontext() as view:
+                        active_view = view
+                        agent.run(text,uuid.uuid4().hex,approval=local_approval,emit=view.emit if view else print)
+                    if view and view.errors:
+                        print('El panel encontró un problema de dibujo; la respuesta permanece en /history.')
                 except KeyboardInterrupt:print('\nInterrumpido. No se repetirá automáticamente.')
                 except Exception as error:print('No se completó: '+str(error)[:240]+'. Consulta /logs.')
+                finally:active_view = None
             else:submit(descriptor, scope, release, text,verbose=verbose)
 
 

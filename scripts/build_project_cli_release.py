@@ -9,7 +9,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = REPO / "templates" / "project-cli-kit"
-VERSION = "3.6.0"
+VERSION = "3.6.1"
 NAME = "project-cli-capabilities-" + VERSION
 OUTPUT = REPO / "releases" / NAME
 ROOT_FILES = (
@@ -60,7 +60,8 @@ def build() -> dict:
               "capabilities": ["shared-resource-pool", "bridge", "jev-director",
                                "programmatic-shadow", "layer-telemetry", "obsidian-context",
                                "guarded-conversation", "persistent-provider-holds",
-                               "certified-agy-adapter", "fresh-agy-catalog-required"],
+                               "certified-agy-adapter", "fresh-agy-catalog-required",
+                               "cached-pool-footer", "single-owner-terminal-output"],
               "files": manifest_rows}
     (OUTPUT / "manifest.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

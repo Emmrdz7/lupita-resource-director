@@ -92,6 +92,7 @@ def kit_files(kit):
               'src/work_control/obsidian_bridge.py','project_director_hook.py',
               'chat/session-runtime/session_launcher.py',
               'console/project_console.py','console/project_agent.py','console/console_input.py',
+              'console/console_display.py','console/console_live.py',
               'console/codex_conversation.py','console/console_session.py',
               'console/guarded_tools.py','console/guarded_command.py','console/guarded_worker.py','console/agy_conversation.py'}
     if not required.issubset(paths) or manifest.get('native_execution_guard_required') is not True:

@@ -38,7 +38,13 @@ def _render_child(case,receipt):
     source=Path(os.environ.get('LUPITA_TEST_EDITOR_SOURCE',str(ROOT/'scripts/console_input.py')))
     spec=importlib.util.spec_from_file_location('owned_render_input',source)
     ui=importlib.util.module_from_spec(spec);spec.loader.exec_module(ui)
+    sys.path.insert(0,str(source.parent))
     editor=ui.build_editor(Path(receipt).with_suffix('.history'))
+    if case=='footer':
+        class FixtureDisplay:
+            def render(self, **kwargs):
+                return '\x1b[96mAGY Gemini: 5h 80%\x1b[0m\nCODEX PERSONAL: sem 70%\nJEV: DIRECTOR AI | SHADOW: 4'
+        editor.display=FixtureDisplay()
     result={'case':case,'output_type':type(editor.session.app.output).__name__,
             'input_type':type(editor.session.app.input).__name__,'dispatches':0,'providers':0}
 
@@ -102,6 +108,18 @@ def _render_child(case,receipt):
     except BaseException as error:result['error']=type(error).__name__+': '+str(error)
     finally:done.set()
     feeder.join(timeout=3);result.update(cancellations=cancellations,inject_errors=errors,expected=expected)
+    if case=='footer':
+        with editor.working() as view:
+            view.emit('WORKER ',end='')
+            time.sleep(.1)
+            view.emit('RESPONSE PRESERVED')
+            time.sleep(.6)
+            result['working_screen'],_=screen()
+            with view.suspended():
+                result['approval_owns_output']=view.thread is None
+            view.emit('WORKER RESUMED')
+        result['renderer_errors']=[str(error) for error in view.errors]
+        result['renderer_stopped']=view.thread is None
     Path(receipt).write_text(json.dumps(result,indent=2),encoding='utf-8')
 
 
@@ -136,6 +154,16 @@ class OwnedWindowsRenderTests(unittest.TestCase):
     def test_real_output_recovers_from_repeated_native_ctrl_c(self):
         result=self.run_case('cancel')
         self.assertLessEqual(result['screen_before_enter'].count('Entrada cancelada'),1,result)
+
+    def test_pool_visible_during_edit_and_work_without_affecting_native_input(self):
+        result=self.run_case('footer')
+        for label in ('AGY Gemini','CODEX PERSONAL','JEV: DIRECTOR AI'):
+            self.assertIn(label,result['screen_before_enter'],result)
+            self.assertIn(label,result['working_screen'],result)
+        self.assertIn('WORKER RESPONSE PRESERVED',result['working_screen'],result)
+        self.assertTrue(result['approval_owns_output'],result)
+        self.assertTrue(result['renderer_stopped'],result)
+        self.assertEqual(result['renderer_errors'],[],result)
 
 
 if __name__=='__main__':

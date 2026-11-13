@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('project_console_test', ROOT / 'scripts/project_console.py')
@@ -18,6 +18,11 @@ spec.loader.exec_module(console)
 
 class ProjectConsoleTests(unittest.TestCase):
     def setUp(self):
+        display = Mock()
+        display.header.return_value = 'LupItA TCNA · listo'
+        display.render.return_value = 'AGY Gemini / CODEX PERSONAL / JEV: DIRECTOR AI'
+        patcher = patch.object(console, 'create_display', return_value=display)
+        patcher.start(); self.addCleanup(patcher.stop)
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.control = self.base / 'control'; self.scope = self.control / 'projects/tcna'

@@ -331,7 +331,7 @@ class PreventionReleaseTests(unittest.TestCase):
         sessions = ModuleType("console_session")
         console = self.release / "console"
         console.mkdir()
-        for name in ("guarded_tools.py", "guarded_command.py", "guarded_worker.py", "agy_conversation.py"):
+        for name in ("guarded_tools.py", "guarded_command.py", "guarded_worker.py", "agy_conversation.py", "console_display.py", "console_live.py"):
             (console / name).write_text("# guarded fixture", encoding="utf-8")
         launcher = {"__file__": str(self.release / "project_launcher.py"), "__name__": "fixture_launcher"}
         with (patch.dict(sys.modules, {"work_control": package, "work_control.config": config,
@@ -343,9 +343,13 @@ class PreventionReleaseTests(unittest.TestCase):
             self.assertEqual(sys.argv[1:], ["--project", "future-client", "--control", str(self.control), "--resume"])
             self.assertEqual(frontend.IDS, {"future-client"})
             self.assertEqual(sessions.PROJECTS, {"future-client"})
-            (console / "guarded_worker.py").unlink()
-            with self.assertRaisesRegex(RuntimeError, "no native fallback"):
-                launcher["main"]()
+            for required_name in ("guarded_worker.py", "console_display.py", "console_live.py"):
+                required = console / required_name
+                raw = required.read_bytes()
+                required.unlink()
+                with self.assertRaisesRegex(RuntimeError, "no native fallback"):
+                    launcher["main"]()
+                required.write_bytes(raw)
         frontend.main.assert_called_once()
 
     def certified_agy_fixture(self):

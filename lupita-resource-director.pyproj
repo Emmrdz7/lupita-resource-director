@@ -26,6 +26,8 @@
     <Compile Include="profiles\station\work_control\agy_controlled.py" />
     <Compile Include="scripts\project_console.py" />
     <Compile Include="scripts\console_input.py" />
+    <Compile Include="scripts\console_display.py" />
+    <Compile Include="scripts\console_live.py" />
     <Compile Include="scripts\project_agent.py" />
     <Compile Include="scripts\codex_conversation.py" />
     <Compile Include="scripts\console_session.py" />
@@ -49,6 +51,8 @@
     <Compile Include="profiles\station\work_control\guarded_launch.py" />
     <Compile Include="templates\project-cli-kit\console\project_console.py" />
     <Compile Include="templates\project-cli-kit\console\console_input.py" />
+    <Compile Include="templates\project-cli-kit\console\console_display.py" />
+    <Compile Include="templates\project-cli-kit\console\console_live.py" />
     <Compile Include="templates\project-cli-kit\console\project_agent.py" />
     <Compile Include="templates\project-cli-kit\console\codex_conversation.py" />
     <Compile Include="templates\project-cli-kit\console\console_session.py" />
