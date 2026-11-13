@@ -128,10 +128,11 @@ def _clean(value, limit=120):
 
 
 def _fit_ansi(text, width):
-    """Bound terminal cells without treating SGR as visible characters."""
-    from wcwidth import wcwidth
+    """Wrap terminal cells without dropping text, SGR, or Unicode graphemes."""
+    from wcwidth import iter_graphemes, wcswidth
+    width = max(1, int(width))
     output = []
-    for line in text.splitlines():
+    for line in text.split('\n'):
         rendered = []
         cells = 0
         index = 0
@@ -141,16 +142,38 @@ def _fit_ansi(text, width):
                 rendered.append(match.group())
                 index = match.end()
                 continue
-            char = line[index]
-            amount = max(0, wcwidth(char))
-            if cells + amount > width:
-                break
-            if ord(char) >= 32 and ord(char) != 127:
-                rendered.append(char)
+            following = ANSI.search(line, index)
+            end = following.start() if following else len(line)
+            segment = ''.join(char for char in line[index:end] if ord(char) >= 32 and ord(char) != 127)
+            for grapheme in iter_graphemes(segment):
+                amount = max(0, wcswidth(grapheme))
+                while cells and cells + amount > width:
+                    # SGR remains active across a soft wrap.  Reset only at the
+                    # logical line end, so continuation text retains its color.
+                    # Prefer a word boundary to keep percentages and reset
+                    # times intact.  Preserve even the boundary whitespace.
+                    boundary = next((offset + 1 for offset in range(len(rendered) - 1, -1, -1)
+                                     if rendered[offset].isspace()), len(rendered))
+                    output.append(''.join(rendered[:boundary]))
+                    rendered = rendered[boundary:]
+                    cells = max(0, wcswidth(ANSI.sub('', ''.join(rendered))))
+                # A wide glyph in a one-cell viewport cannot fit; preserve it
+                # atomically rather than deleting it or splitting its marks.
+                rendered.append(grapheme)
                 cells += amount
-            index += 1
+            index = end
         output.append(''.join(rendered) + ('\x1b[0m' if '\x1b[' in line else ''))
     return '\n'.join(output)
+
+
+def _remote_for_display(remote, project):
+    """Only a locally verified connection may expose a usable remote URL."""
+    sessions = remote.get('sessions', {}) if isinstance(remote, dict) else {}
+    row = sessions.get(project, {}) if isinstance(sessions, dict) else {}
+    row = dict(row) if isinstance(row, dict) else {}
+    if row.get('enabled') is not True or row.get('connection_status') != 'connected':
+        row.update(enabled=False, url=None)
+    return {'sessions': {project: row}}
 
 
 class ConsoleDisplay:
@@ -193,6 +216,7 @@ class ConsoleDisplay:
             row = rows.get(self.project, {}) if isinstance(rows, dict) else {}
             row = dict(row) if isinstance(row, dict) else {}
             remote = {'sessions': {self.project: {**row, 'enabled': False, 'connection_status': 'unknown'}}}
+        remote = _remote_for_display(remote, self.project)
         cfg = _read(self.private / 'config/jev.json') or _read(self.control / 'config/jev.json')
         mode = str(cfg.get('mode', 'unknown')).upper() if cfg.get('enabled') is True else 'OFF'
         try:

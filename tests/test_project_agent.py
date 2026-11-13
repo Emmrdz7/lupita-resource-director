@@ -262,6 +262,88 @@ class OperationalPolicyTests(unittest.TestCase):
         self.assertEqual(self.outcomes,[]);self.assertEqual(len(self.acquired),1);self.assertEqual(len(self.released),1)
 
 
+class SubscriptionAuthorizationTests(unittest.TestCase):
+    """Exercise the shipped kit gate; only its service IO is synthetic."""
+    def setUp(self):
+        OperationalPolicyTests.setUp(self)
+        from project_console import module
+        kit = ROOT / 'templates/project-cli-kit'
+        kit_config = module(kit, 'config')
+        descriptor = {**self.descriptor, 'schema': 1, 'config_dir': str(self.scope / 'config')}
+        active = patch.object(kit_config, 'project_descriptor', return_value=descriptor)
+        active.start(); self.addCleanup(active.stop)
+        self.gate = module(kit, 'launcher')
+        self.gate_accounts = module(kit, 'codex_accounts')
+        self.gate_resources = module(kit, 'resource_balancer')
+        self.selected.update(profile='fixture-codex', status='unknown', remaining_percent=99,
+                             availability_confirmed=True, account_binding_email='own@example.test')
+        self.identity.update(email='own@example.test')
+        self.snapshot = {'account': {'account': {'type': 'chatgpt', 'email': 'own@example.test',
+                            'accountId': 'account-own', 'planType': 'existing-subscription'}},
+                         'rate_limits': {'accountId': 'account-own', 'ordinaryUsageAllowed': True,
+                            'rateLimits': {'primary': {'usedPercent': 64}}}}
+        for target, name, value in [
+            (self.gate, 'load_launch', {'managed_execution_enabled': True}),
+            (self.gate_accounts, 'accounts_configured', True),
+            (self.gate_accounts, 'get_account', self.account),
+            (self.gate_accounts, 'read_identity', self.identity),
+        ]:
+            active = patch.object(target, name, return_value=value)
+            active.start(); self.addCleanup(active.stop)
+        active = patch.object(self.gate_resources, '_codex_app_server_snapshot', return_value=self.snapshot)
+        self.probe = active.start(); self.addCleanup(active.stop)
+        self.modules['launcher'] = self.gate
+
+    def test_cached_unknown_yellow_red_allow_one_turn_on_verified_existing_subscription(self):
+        for state, remaining in [('unknown', 99), ('yellow', 36), ('red', 12)]:
+            with self.subTest(state=state):
+                self.selected.update(status=state, remaining_percent=remaining)
+                before = len(self.turns)
+                self.instance.run('review current context', 'request-' + state, emit=lambda *a, **kw: None)
+                self.assertEqual(len(self.turns), before + 1)
+                self.assertEqual(len(self.acquired), before + 1)
+                self.assertEqual(self.probe.call_count, before + 1)
+        self.assertEqual(self.probe.call_args.kwargs, {'timeout': 8.0, 'account': self.account, 'identity_only': True})
+
+    def test_zero_blocked_or_explicitly_unavailable_never_dispatch_or_retry(self):
+        for index, changes in enumerate([{'remaining_percent': 0}, {'status': 'blocked'}, {'availability_confirmed': False}]):
+            with self.subTest(changes=changes):
+                self.selected.update(status='unknown', remaining_percent=99, availability_confirmed=True)
+                self.selected.update(changes)
+                with self.assertRaises(RuntimeError):
+                    self.instance.run('review current context', 'request-deny-' + str(index), emit=lambda *a, **kw: None)
+        self.assertEqual(self.turns, []); self.assertEqual(self.acquired, []); self.assertEqual(self.outcomes, [])
+        self.assertEqual(self.probe.call_count, 3)
+
+    def test_live_service_exhaustion_or_spending_denial_cannot_be_overridden(self):
+        limits = self.snapshot['rate_limits']
+        for index, changes in enumerate([{'ordinaryUsageAllowed': False}, {'spendControlReached': True},
+                                        {'rateLimits': {'primary': {'usedPercent': 100}}}]):
+            with self.subTest(changes=changes):
+                limits.clear(); limits.update(accountId='account-own', ordinaryUsageAllowed=True,
+                    rateLimits={'primary': {'usedPercent': 64}}); limits.update(changes)
+                with self.assertRaisesRegex(RuntimeError, 'does not permit|exhausted'):
+                    self.instance.run('review current context', 'request-service-deny-' + str(index), emit=lambda *a, **kw: None)
+        self.assertEqual(self.turns, []); self.assertEqual(self.prepared, []); self.assertEqual(self.acquired, [])
+        self.assertEqual(self.probe.call_count, 3)
+
+    def test_live_account_mismatch_is_rejected_by_real_validation(self):
+        self.snapshot['rate_limits']['accountId'] = 'other-workspace'
+        with self.assertRaisesRegex(RuntimeError, 'differs from the selected workspace'):
+            self.instance.run('review current context', 'request-wrong-account', emit=lambda *a, **kw: None)
+        self.assertEqual(self.probe.call_count, 1)
+        self.assertEqual(self.turns, []); self.assertEqual(self.prepared, []); self.assertEqual(self.acquired, [])
+
+    def test_unknown_prior_turn_still_stops_before_service_probe_or_new_dispatch(self):
+        self.instance.folder.mkdir(parents=True)
+        (self.instance.folder / 'codex-thread.json').write_text(json.dumps({
+            'project': 'tcna', 'pending_turn': {'phase': 'unknown', 'turn_id': 'own-unconfirmed'}}))
+        with self.assertRaises(agent.UnknownTurn):
+            self.instance.run('continue', 'request-no-replay', emit=lambda *a, **kw: None)
+        self.probe.assert_not_called()
+        self.assertEqual(self.turns, []); self.assertEqual(self.prepared, [])
+
+
 class ControlledAgyConnections(unittest.TestCase):
     def setUp(self):
         ConnectionTests.setUp(self)

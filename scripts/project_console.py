@@ -1,6 +1,7 @@
 """Project-owned local console using the sealed Director and controlled adapters.
 
-No provider is contacted at startup or by local slash commands. Each human
+Local slash commands never contact a provider. Interactive startup schedules
+bounded metadata-only collection in a separate process. Each human
 request has one durable identity and one worker attempt; interrupted requests
 are preserved for inspection and never resumed or resent automatically.
 """
@@ -13,12 +14,15 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
+import time
+import types
 import uuid
 
 try:
@@ -30,6 +34,8 @@ except ImportError:
 
 IDS = frozenset({'rpminc', 'personal', 'station', 'tcna', 'smurfit'})
 MAX_OUTPUT = 2 * 1024 * 1024
+TELEMETRY_INTERVAL = 600
+TELEMETRY_DEADLINE = 60
 
 
 def create_display(descriptor, release, control):
@@ -298,6 +304,153 @@ def stop_owned_child(child):
     except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
 
 
+def _telemetry_read(path):
+    try:
+        path = plain(path)
+        if path.stat().st_size > 65536:return {}
+        value = json.loads(path.read_text(encoding='utf-8-sig'))
+        return value if isinstance(value,dict) else {}
+    except (OSError,ValueError):return {}
+
+
+def _telemetry_write(path, value):
+    """Only sanitized supervisor facts; provider observations belong to collectors."""
+    path = plain(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+    try:
+        temporary.write_text(json.dumps(value,ensure_ascii=False)+'\n',encoding='utf-8')
+        os.replace(temporary,path)
+    finally:temporary.unlink(missing_ok=True)
+
+
+def _telemetry_due(folder, now=None):
+    previous = _telemetry_read(folder/'status.json').get('last_attempt_epoch')
+    now = time.time() if now is None else now
+    return (type(previous) not in (int,float) or not math.isfinite(previous)
+            or now-previous < 0 or now-previous >= TELEMETRY_INTERVAL)
+
+
+def _footer_refresher(release):
+    source = plain(release/'statusline/footer_cache_refresh.py')
+    raw = source.read_bytes()
+    if len(raw)>131072:raise ValueError('Telemetry module exceeds bound')
+    loaded = types.ModuleType('_console_metadata_footer')
+    loaded.__file__ = str(source)
+    exec(compile(raw,str(source),'exec'),loaded.__dict__)
+    return loaded
+
+
+def refresh_quotas(control, project):
+    """Child entry: verified release, shared cadence/lock, zero model turns."""
+    descriptor, _, release = resolve(control, project)
+    control = plain(control)
+    configure(descriptor, release)
+    folder = plain(control/'runtime/console-telemetry')
+    try:
+        with console_lock(folder):
+            if not _telemetry_due(folder):return 0
+            started = time.monotonic()
+            state = {'schema':1,'project':project,'pid':os.getpid(),'started_utc':stamp(),
+                     'last_attempt_epoch':time.time(),'state':'running','model_turns':0}
+            _telemetry_write(folder/'status.json',state)
+            errors = []
+            # This is the only process in which automatic collection is enabled.
+            # Parent/editor remains cache-only; no task text enters this child.
+            os.environ['AI_CONTROL_DISABLE_RESOURCE_REFRESH']='0'
+            try:
+                try:
+                    updates = _footer_refresher(release).refresh(control)
+                    state['footer_failed_sources'] = sum(isinstance(row,dict) and bool(row.get('refresh_error'))
+                                                        for row in updates.values())
+                except Exception as error:
+                    errors.append({'stage':'footer','error_type':type(error).__name__})
+                # Footer collectors normally finish within 25s. Preserve enough
+                # of the total child deadline for the 25s usage/catalog worker.
+                if time.monotonic()-started < 32:
+                    try:
+                        result = module(release,'resource_balancer').refresh_usage(force=True)
+                        state['usage_refreshed'] = result.get('refreshed') is True
+                        state['usage_failed_sources'] = sum(isinstance(row,dict) and (bool(row.get('error'))
+                                                           or row.get('attempted') is True and row.get('updated') is False)
+                                                           for row in result.get('results',{}).values())
+                    except Exception as error:
+                        errors.append({'stage':'usage','error_type':type(error).__name__})
+                else:
+                    errors.append({'stage':'usage','error_type':'DeadlineBudgetExceeded'})
+            finally:
+                os.environ['AI_CONTROL_DISABLE_RESOURCE_REFRESH']='1'
+            partial = errors or state.get('footer_failed_sources') or state.get('usage_failed_sources') or state.get('usage_refreshed') is not True
+            state.update(state='partial' if partial else 'completed',errors=errors,
+                         finished_utc=stamp(),duration_seconds=round(time.monotonic()-started,3))
+            _telemetry_write(folder/'status.json',state)
+            return 1 if partial else 0
+    except OSError:
+        # Another CLI owns the metadata collection; never wait or duplicate it.
+        return 0
+
+
+def _telemetry_cycle(control, project, stopping, *, runner=None):
+    """Supervisor runs off the UI thread and contains only its own child."""
+    control = plain(control)
+    folder = plain(control/'runtime/console-telemetry')
+    if stopping.is_set() or not _telemetry_due(folder):return
+    child = None
+    job = None
+    state = {'schema':1,'project':project,'started_utc':stamp(),'state':'starting','model_turns':0}
+    try:
+        environment = dict(os.environ,AI_CONTROL_DISABLE_RESOURCE_REFRESH='1',
+                           PYTHONUTF8='1',PYTHONIOENCODING='utf-8',PYTHONDONTWRITEBYTECODE='1')
+        options = {'creationflags':getattr(subprocess,'CREATE_NO_WINDOW',0)}
+        if os.name=='nt':
+            _, _, release = resolve(control,project)
+            job = module(release,'quota_refresh_worker')._WindowsJob()
+            options['creationflags'] |= 0x4  # Own before any descendant can start.
+        else:options['start_new_session']=True
+        child = (runner or subprocess.Popen)(
+            [sys.executable,'-B',str(Path(__file__).resolve()),'--refresh-quotas',
+             '--control',str(control),'--project',project],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            env=environment,close_fds=True,**options)
+        if job:job.attach_and_resume(child)
+        deadline = time.monotonic()+TELEMETRY_DEADLINE
+        while child.poll() is None:
+            if stopping.wait(.2):
+                state['state']='stopped';stop_owned_child(child);break
+            if time.monotonic() >= deadline:
+                state['state']='timed_out';stop_owned_child(child);break
+        else:
+            state.update(state='completed' if child.returncode==0 else 'partial',exit_code=child.returncode)
+    except Exception as error:
+        state.update(state='failed',error_type=type(error).__name__)
+        try:stop_owned_child(child)
+        except Exception:state['cleanup_confirmed']=False
+    finally:
+        if job:job.close()
+        state['finished_utc']=stamp()
+        try:_telemetry_write(folder/(project+'-supervisor.json'),state)
+        except (OSError,ValueError):pass
+
+
+@contextmanager
+def background_telemetry(control, project):
+    """Never start collection for pipes, tests or local command-only batches."""
+    stopping = threading.Event()
+    thread = None
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        def monitor():
+            while not stopping.is_set():
+                try:_telemetry_cycle(control,project,stopping)
+                except Exception:pass  # Presentation/work never depends on telemetry.
+                if stopping.wait(60):return
+        thread = threading.Thread(target=monitor,name='lupita-console-telemetry',daemon=True)
+        thread.start()
+    try:yield
+    finally:
+        stopping.set()
+        if thread:thread.join(timeout=.25)
+
+
 def submit(descriptor, scope, release, text, *, runner=subprocess.Popen, verbose=False):
     require_pool_backends(descriptor['control_root_ref'], release)
     folder = scope / 'runtime/recovery-console'
@@ -368,16 +521,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='LupItA project console with controlled resource adapters')
     parser.add_argument('--control', type=Path, default=Path('C:/AI-Control'))
     parser.add_argument('--project', choices=sorted(IDS), required=True)
-    parser.add_argument('--worker', action='store_true')
+    entry = parser.add_mutually_exclusive_group()
+    entry.add_argument('--worker', action='store_true')
+    entry.add_argument('--refresh-quotas', action='store_true')
     parser.add_argument('--request-id'); parser.add_argument('--task-file', type=Path)
     args = parser.parse_args(argv)
+    if args.refresh_quotas:return refresh_quotas(args.control,args.project)
     if args.worker:
         return worker(args.control, args.project, args.request_id or '', args.task_file or '')
     descriptor, scope, release = resolve(args.control, args.project)
     pool_backends = require_pool_backends(args.control, release)
     configure(descriptor, release)
     folder = scope / 'runtime/recovery-console'
-    with console_lock(folder):
+    with console_lock(folder), background_telemetry(args.control,args.project):
         display = create_display(descriptor, release, args.control)
         print(display.header(), flush=True)
         if pool_backends['agy']=='unavailable':

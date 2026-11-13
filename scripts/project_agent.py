@@ -436,8 +436,13 @@ class ProjectAgent:
                     self.module('agy_controlled').require_adapter_ready(selected,root=guard_root)
                 elif selected.get('agent')!='codex' or selected.get('pool')!='openai_personal':
                     raise ValueError('The operational conversation requires a verified controlled pool')
-                self.module('launcher')._check_execution_authorization(packet,allow_yellow=False,
-                    allow_unknown=False,allow_red=False,allow_expensive=True,managed=True)
+                # The user authorizes their existing subscription independently
+                # of cached quota colors. The launcher still verifies live
+                # account identity, explicit spending denial and exhaustion;
+                # hard blocks, zero remaining and workflow holds stay enforced.
+                # These flags never buy credits, change billing or retry a turn.
+                self.module('launcher')._check_execution_authorization(packet,allow_yellow=True,
+                    allow_unknown=True,allow_red=True,allow_expensive=True,managed=True)
                 if bridge_pending:
                     packet.advice={'status':'skipped','reason':'previous_advisor_pending_no_resend','effect':'not_sent'}
                 else:self.module('director_advice').prepare_advice(packet)
