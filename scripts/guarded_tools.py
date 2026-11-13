@@ -12,8 +12,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import uuid
+from functools import lru_cache
 
 from codex_conversation import Client
 
@@ -38,7 +40,51 @@ def atomic_context(path, value):
     finally:temp.unlink(missing_ok=True)
 
 
+@lru_cache(maxsize=16)
+def _powershell_version_supported(executable, size, modified_ns):
+    """Probe only the selected local shell, without profiles or user commands."""
+    try:
+        completed=subprocess.run([executable,'-NoLogo','-NoProfile','-NonInteractive',
+            '-Command','$PSVersionTable.PSVersion.ToString()'],capture_output=True,
+            text=True,encoding='utf-8',timeout=5,check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+        match=re.fullmatch(r'\s*(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?\s*',completed.stdout)
+        return completed.returncode==0 and bool(match) and tuple(map(int,match.groups()))>=(7,4,0)
+    except (OSError,subprocess.TimeoutExpired,UnicodeError):return False
+
+
+def _registered_powershell_candidates(program_files):
+    """Read installed-package paths when WindowsApps cannot be enumerated."""
+    try:import winreg
+    except ImportError:return []
+    repository=r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages'
+    candidates=[]
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,repository) as packages:
+            for index in range(winreg.QueryInfoKey(packages)[0]):
+                name=winreg.EnumKey(packages,index)
+                if not re.fullmatch(r'OpenAI\.CodexPrimaryRuntime\.[A-Za-z0-9._-]+__(?:3k8sg7r9htsxt)',name):continue
+                try:
+                    with winreg.OpenKey(packages,name) as package:
+                        location,kind=winreg.QueryValueEx(package,'PackageRootFolder')
+                    if kind!=winreg.REG_SZ or not isinstance(location,str):continue
+                    # A registered name alone cannot nominate an arbitrary file.
+                    expected=Path(program_files)/'WindowsApps'/name
+                    if Path(location).resolve()!=expected.resolve():continue
+                    candidates.append(expected/'dependencies/native/powershell/pwsh.exe')
+                except OSError:continue
+    except OSError:pass
+    return candidates
+
+
 def resolve_powershell(context):
+    """Resolve independently of the desktop app's private PATH.
+
+    The Codex npm worker does not bundle PowerShell. Windows Terminal's normal
+    environment also does not contain the app's private dependency directory.
+    Inspect only conventional shell installs and the known app package
+    directory names; never recursively search user data or install a shell.
+    """
     candidates=[]
     found=shutil.which('pwsh')
     if found:candidates.append(Path(found))
@@ -46,10 +92,26 @@ def resolve_powershell(context):
     for folder in list(runtime.parents)[:4]:
         candidates.extend((folder/'powershell/pwsh.exe',folder/'dependencies/native/powershell/pwsh.exe'))
     if os.environ.get('ProgramFiles'):
-        candidates.append(Path(os.environ['ProgramFiles'])/'PowerShell/7/pwsh.exe')
+        program_files=Path(os.environ['ProgramFiles'])
+        candidates.append(program_files/'PowerShell/7/pwsh.exe')
+        candidates.extend(_registered_powershell_candidates(program_files))
+        package_root=program_files/'WindowsApps'
+        try:
+            packages=sorted(package_root.glob('OpenAI.CodexPrimaryRuntime.*__3k8sg7r9htsxt'),reverse=True)
+        except OSError:packages=[]
+        for package in packages:
+            candidates.append(package/'dependencies/native/powershell/pwsh.exe')
+    if os.environ.get('LOCALAPPDATA'):
+        candidates.append(Path(os.environ['LOCALAPPDATA'])/'Programs/PowerShell/7/pwsh.exe')
+    checked=set()
     for candidate in candidates:
-        if candidate.name.lower()=='pwsh.exe' and candidate.is_file():return str(candidate.resolve())
-    raise ValueError('PowerShell 7 is required for controlled native-command error handling; no command was started')
+        try:
+            candidate=candidate.resolve();key=str(candidate).casefold()
+            if key in checked or candidate.name.lower()!='pwsh.exe' or not candidate.is_file():continue
+            checked.add(key);stat=candidate.stat()
+            if _powershell_version_supported(str(candidate),stat.st_size,stat.st_mtime_ns):return str(candidate)
+        except OSError:continue
+    raise ValueError('PowerShell 7.4 or newer was not found in the installed shell locations; no command was started')
 
 
 def native_result_state(result):
@@ -153,9 +215,14 @@ class GuardedTools:
             if self.binding!=binding:raise ValueError('Executor identity changed')
             return self.client
         env=dict(os.environ);env.update(CODEX_HOME=context['account_home'],PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
-        self.client=self.client_factory(server_command(context['native_runtime'],context['account_home']),
+        client=self.client_factory(server_command(context['native_runtime'],context['account_home']),
             context['project_root'],env,self.path.parent/'guarded-executor')
-        self.client.start();self.binding=binding
+        try:client.start()
+        except BaseException:
+            try:client.close()
+            except Exception:pass
+            raise
+        self.client=client;self.binding=binding
         return self.client
 
     def execute(self, arguments, *, call_id):
@@ -187,13 +254,13 @@ class GuardedTools:
             if recorded.get('arguments_sha256')!=fingerprint:
                 raise ValueError('This MCP call identity is already bound to different arguments; no command was executed')
             raise ValueError('This MCP call was already recorded; it will not be sent again')
-        guard.claim_operation(project,workflow,operation,selected=selected,root=root)
         log=self.path.parent/'requests'/context['request_id']/'guarded-tools.jsonl'
         log.parent.mkdir(parents=True,exist_ok=True)
         receipt={'operation_id':operation,'workflow_id':workflow,'project':project,
                  'command_sha256':hashlib.sha256(arguments['command'].encode()).hexdigest(),
-                 'automatic_retry':False,'timeout_seconds':timeout}
+                 'automatic_retry':False,'timeout_seconds':timeout,'dispatch_started':False}
         script=folder/(operation+'.ps1')
+        claimed=False
         try:
             from guarded_command import powershell_script
             raw_script=powershell_script(arguments['command']).encode('utf-8')
@@ -216,6 +283,12 @@ class GuardedTools:
             # Windows native sandbox accepts its own default cap only. Bound the
             # returned MCP text below instead of requesting an unsupported cap.
             if os.name!='nt':parameters['outputBytesCap']=65536
+            # Shell discovery, version validation, script creation and control-
+            # plane startup cannot run this command. Do them before claiming a
+            # user operation so a missing local dependency is not a false hold.
+            guard.claim_operation(project,workflow,operation,selected=selected,root=root)
+            claimed=True
+            receipt['dispatch_started']=True
             result=client.request('command/exec',parameters,timeout=timeout+10)
             if not isinstance(result,dict) or type(result.get('exitCode')) is not int:
                 raise ValueError('Command returned no confirmed terminal status')
@@ -236,11 +309,14 @@ class GuardedTools:
                         + (' Output was truncated to the displayed byte limit.' if truncated else '')}
         except BaseException:
             # Never overwrite a definitive failed result with an uncertain one.
-            status=guard.workflow_status(project,workflow,root=root)
-            row=next((r for r in status['operations'] if r['operation_id']==operation),None)
-            if row and row['state']=='running':
-                guard.finish_operation(project,workflow,operation,state='uncertain',reason='tool_transport_failure',root=root)
-            receipt.setdefault('state','uncertain');raise
+            if claimed:
+                status=guard.workflow_status(project,workflow,root=root)
+                row=next((r for r in status['operations'] if r['operation_id']==operation),None)
+                if row and row['state']=='running':
+                    guard.finish_operation(project,workflow,operation,state='uncertain',reason='tool_transport_failure',root=root)
+                receipt.setdefault('state','uncertain')
+            else:receipt.setdefault('state','failed_before_dispatch')
+            raise
         finally:
             script.unlink(missing_ok=True)
             with log.open('a',encoding='utf-8') as f:

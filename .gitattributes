@@ -29,3 +29,7 @@
 /src/work_control/resource_override.py -text
 /src/work_control/agy_controlled.py -text
 *.zip binary
+
+/releases/project-cli-capabilities-3.7.0/** -text
+/scripts/native_gateway_hook.py -text
+/scripts/native_gateway_launcher.py -text

@@ -9,7 +9,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = REPO / "templates" / "project-cli-kit"
-VERSION = "3.6.2"
+VERSION = "3.7.0"
 NAME = "project-cli-capabilities-" + VERSION
 OUTPUT = REPO / "releases" / NAME
 ROOT_FILES = (

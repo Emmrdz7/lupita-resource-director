@@ -28,7 +28,7 @@ except ImportError:
 
 FILES = ("project_console.py", "console_input.py", "console_display.py", "console_live.py", "project_agent.py",
          "codex_conversation.py", "agy_conversation.py", "console_session.py", "guarded_tools.py", "guarded_command.py", "guarded_worker.py")
-OPTIONAL_FILES = ("local_supervisor.py",)
+OPTIONAL_FILES = ("local_supervisor.py", "native_gateway_hook.py", "native_gateway_launcher.py")
 
 
 def _json(value):

@@ -10,11 +10,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'));sys.path.insert(0,str(ROOT/'src'))
-from guarded_tools import GuardedTools, atomic_context, native_result_state, serve
+from guarded_tools import GuardedTools, atomic_context, native_result_state, serve, resolve_powershell, _powershell_version_supported, _registered_powershell_candidates
 from project_agent import server_command
 from work_control import execution_guard, provider_health, config
 
@@ -97,6 +99,36 @@ class GuardedToolsTests(unittest.TestCase):
         second=GuardedTools(self.path,client_factory=lambda *a:self.client,module_loader=lambda _:execution_guard)
         with self.assertRaises(config.ConfigError):second.execute({'command':'Write-Output once'},call_id=2)
         self.assertEqual(len(self.client.calls),1)
+
+    def test_missing_shell_is_recorded_before_dispatch_without_claim_or_hold(self):
+        with patch('guarded_tools.resolve_powershell',side_effect=ValueError('shell unavailable')):
+            with self.assertRaisesRegex(ValueError,'shell unavailable'):
+                self.call({'command':'Get-Content ./fixture.txt'},call_id='preflight')
+        status=execution_guard.workflow_status('tcna','workflow-own',root=self.control)
+        self.assertEqual(status,{'hold':None,'operations':[]})
+        self.assertEqual(self.client.calls,[])
+        receipt=json.loads((self.path.parent/'requests/request-own/guarded-tools.jsonl').read_text())
+        self.assertEqual(receipt['state'],'failed_before_dispatch')
+        self.assertFalse(receipt['dispatch_started'])
+        # A known preflight failure is not an automatic replay authorization.
+        with self.assertRaisesRegex(ValueError,'already recorded'):
+            self.call({'command':'Get-Content ./fixture.txt'},call_id='preflight')
+        self.assertFalse(list(self.path.parent.glob('requests/request-own/tool-calls/*.ps1')))
+        self.call({'command':'Get-Content ./other-fixture.txt'},call_id='new-explicit-call')
+        self.assertEqual(len(self.client.calls),1)
+
+    def test_control_plane_start_failure_is_preflight_and_client_is_not_reused(self):
+        with patch.object(self.client,'start',side_effect=OSError('startup unavailable')),patch.object(self.client,'close') as close:
+            with self.assertRaises(OSError):self.call({'command':'Write-Output no-send'})
+            close.assert_called_once()
+        self.assertIsNone(self.executor.client)
+        self.assertIsNone(self.executor.binding)
+        self.assertEqual(self.client.calls,[])
+        status=execution_guard.workflow_status('tcna','workflow-own',root=self.control)
+        self.assertEqual(status,{'hold':None,'operations':[]})
+        receipt=json.loads((self.path.parent/'requests/request-own/guarded-tools.jsonl').read_text())
+        self.assertEqual(receipt['state'],'failed_before_dispatch')
+        self.assertFalse(receipt['dispatch_started'])
 
     def test_shared_provider_suspend_blocks_tool_without_connect(self):
         selected={'agent':'agy','pool':'antigravity_gemini','model':'gemini-test'}
@@ -195,6 +227,65 @@ class GuardedToolsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'outside its owner'):GuardedTools(path).context()
         atomic_context(path,{**self.value,'project':'../tcna'})
         with self.assertRaisesRegex(ValueError,'Invalid controller project'):GuardedTools(path).context()
+
+
+class PowerShellDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.context={'native_runtime':str(self.root/'npm/codex/codex.exe')}
+        self.environment={'ProgramFiles':str(self.root/'programfiles'),'LOCALAPPDATA':str(self.root/'local')}
+
+    def shell(self,relative):
+        path=self.root/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
+        return path.resolve()
+
+    def test_normal_terminal_finds_known_app_dependency_without_private_path(self):
+        expected=self.shell('programfiles/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1111_26.1111.0_x64__3k8sg7r9htsxt/dependencies/native/powershell/pwsh.exe')
+        with patch.dict(os.environ,self.environment),patch('guarded_tools.shutil.which',return_value=None),patch('guarded_tools._powershell_version_supported',return_value=True) as probe:
+            self.assertEqual(resolve_powershell(self.context),str(expected))
+            self.assertEqual(probe.call_args.args[0],str(expected))
+
+    def test_registered_package_path_works_when_windowsapps_cannot_be_listed(self):
+        name='OpenAI.CodexPrimaryRuntime.v26-1111_26.1111.0_x64__3k8sg7r9htsxt'
+        expected=self.shell('programfiles/WindowsApps/'+name+'/dependencies/native/powershell/pwsh.exe')
+        fake=SimpleNamespace(HKEY_CURRENT_USER=1,REG_SZ=1,
+            OpenKey=lambda *args:nullcontext(args[-1]),QueryInfoKey=lambda key:(1,0,0),
+            EnumKey=lambda key,index:name,QueryValueEx=lambda *args:(str(expected.parents[3]),1))
+        with patch.dict(sys.modules,winreg=fake),patch.dict(os.environ,self.environment),patch('guarded_tools.shutil.which',return_value=None),patch('guarded_tools._powershell_version_supported',return_value=True),patch.object(Path,'glob',side_effect=PermissionError('WindowsApps listing denied')):
+            self.assertEqual(resolve_powershell(self.context),str(expected))
+        # Registry metadata outside the known WindowsApps installation is ignored.
+        fake.QueryValueEx=lambda *args:(str(self.root/'downloads'/name),1)
+        with patch.dict(sys.modules,winreg=fake):
+            self.assertEqual(_registered_powershell_candidates(self.environment['ProgramFiles']),[])
+
+    def test_known_standalone_shell_is_used_and_unsupported_version_is_skipped(self):
+        old=self.shell('programfiles/PowerShell/7/pwsh.exe')
+        expected=self.shell('local/Programs/PowerShell/7/pwsh.exe')
+        with patch.dict(os.environ,self.environment),patch('guarded_tools.shutil.which',return_value=str(old)),patch('guarded_tools._powershell_version_supported',side_effect=lambda path,*_:path==str(expected)) as probe:
+            self.assertEqual(resolve_powershell(self.context),str(expected))
+            self.assertEqual(sum(call.args[0]==str(old) for call in probe.call_args_list),1)
+
+    def test_foreign_package_and_user_downloads_are_not_discovered(self):
+        self.shell('programfiles/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1111_26.1111.0_x64__foreign/dependencies/native/powershell/pwsh.exe')
+        self.shell('local/Downloads/PowerShell/7/pwsh.exe')
+        with patch.dict(os.environ,self.environment),patch('guarded_tools.shutil.which',return_value=None),patch('guarded_tools._powershell_version_supported') as probe:
+            with self.assertRaisesRegex(ValueError,'no command was started'):resolve_powershell(self.context)
+            probe.assert_not_called()
+
+    def test_version_probe_is_bounded_profile_free_and_requires_supported_version(self):
+        _powershell_version_supported.cache_clear()
+        self.addCleanup(_powershell_version_supported.cache_clear)
+        with patch('guarded_tools.subprocess.run') as run:
+            run.return_value=subprocess.CompletedProcess([],0,'7.4.0\r\n','')
+            self.assertTrue(_powershell_version_supported('pwsh.exe',1,1))
+            args,kw=run.call_args
+            self.assertEqual(args[0],['pwsh.exe','-NoLogo','-NoProfile','-NonInteractive','-Command','$PSVersionTable.PSVersion.ToString()'])
+            self.assertEqual(kw['timeout'],5)
+            run.return_value=subprocess.CompletedProcess([],0,'7.3.9\r\n','')
+            self.assertFalse(_powershell_version_supported('pwsh.exe',1,2))
+            run.side_effect=subprocess.TimeoutExpired('pwsh.exe',5)
+            self.assertFalse(_powershell_version_supported('pwsh.exe',1,3))
 
 
 @unittest.skipUnless(os.name=='nt' and shutil.which('pwsh'), 'Windows and PowerShell 7 are required')

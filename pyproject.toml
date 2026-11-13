@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lupita-resource-director"
-version = "3.6.2"
+version = "3.7.0"
 description = "Jev-directed local resource orchestration with project-scoped context"
 requires-python = ">=3.12"
 dependencies = ["prompt-toolkit>=3.0.52,<4"]
