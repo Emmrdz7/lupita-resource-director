@@ -35,6 +35,7 @@ class AgyResourceEntryTests(unittest.TestCase):
                 gate = SimpleNamespace(require_adapter_ready=lambda **kw: {'models': ['gemini-fixture-low']})
                 base = {'agent': 'agy', 'pool': 'antigravity_gemini', 'model': 'gemini-fixture-low', 'effort': 'low', 'enabled': True}
                 routing = {'profiles': {'current': base, 'disabled': {**base, 'enabled': False},
+                    'wrong_pool': {**base, 'pool': 'antigravity_claude_gpt'},
                     'custom': {**base, 'agy_agent': 'flutter_a11y_agent'},
                     'retired': {**base, 'model': 'gemini-retired-low'},
                     'uncertified': {**base, 'model': 'gemini-uncertified-low'},
@@ -49,7 +50,7 @@ class AgyResourceEntryTests(unittest.TestCase):
                 self.assertEqual(routing, original)
                 self.assertTrue(result['profiles']['current']['enabled'])
                 self.assertEqual(result['profiles']['codex'], original['profiles']['codex'])
-                for key in ('disabled', 'custom', 'retired', 'uncertified'):
+                for key in ('disabled', 'custom', 'retired', 'uncertified', 'wrong_pool'):
                     self.assertFalse(result['profiles'][key]['enabled'], key)
                 self.assertTrue(fetch.call_args.kwargs['cached_only'])
 
@@ -64,6 +65,31 @@ class AgyResourceEntryTests(unittest.TestCase):
         fetch.assert_not_called()
         self.assertFalse(result['profiles']['agy']['enabled'])
         self.assertEqual(result['profiles']['codex'], routing['profiles']['codex'])
+
+    def test_retired_gpt_is_filtered_even_while_provider_still_advertises_it(self):
+        accepted = ['gemini-fixture-low', 'claude-sonnet-5-5-medium', 'gpt-oss-120b-medium']
+        for folder, name in [('src/work_control', 'work_control'),
+                             ('templates/project-cli-kit/src/work_control', '_agy_kit'),
+                             ('profiles/personal/work_control', '_agy_personal'),
+                             ('profiles/station/work_control', '_agy_station')]:
+            with self.subTest(folder=folder):
+                load = modules(folder, name)
+                router, models = load('router'), load('agy_models')
+                gate = SimpleNamespace(require_adapter_ready=lambda **kw: {
+                    'models': list(accepted), 'eligible_models': accepted[:2]})
+                routing = {'profiles': {model: {'agent': 'agy', 'model': model,
+                    'pool': 'antigravity_gemini' if model.startswith('gemini-') else 'antigravity_claude_gpt',
+                    'enabled': True} for model in accepted}, 'modes': {}}
+                routing['profiles']['codex'] = {'agent': 'codex', 'enabled': True}
+                with patch.dict(sys.modules, {name + '.agy_controlled': gate}), \
+                     patch.object(router, 'load_resource_config', return_value={}), \
+                     patch.object(load('guard_state'), 'shared_root', return_value=ROOT/'fixture-control'), \
+                     patch.object(models, 'load_catalog', return_value=[{'id': value} for value in accepted]):
+                    result = router.filter_controlled_agy(routing, refresh=False)
+                self.assertTrue(result['profiles'][accepted[0]]['enabled'])
+                self.assertTrue(result['profiles'][accepted[1]]['enabled'])
+                self.assertFalse(result['profiles'][accepted[2]]['enabled'])
+                self.assertTrue(result['profiles']['codex']['enabled'])
 
     def test_normalized_completion_usage_is_measured_and_missing_is_unknown(self):
         load = modules('src/work_control', 'work_control')

@@ -182,9 +182,10 @@ def verify_agy_reentry(repo, control, host):
         raise ValueError("Staged AGY adapter differs from the certified revision")
     catalog = models.load_catalog(cached_only=True, root=control)
     available = {row["id"]: row for row in catalog}
-    if not set(accepted["models"]).issubset(available):
+    eligible = accepted.get("eligible_models", accepted["models"])
+    if not set(eligible).issubset(available):
         raise ValueError("Certified AGY model is absent from the current local catalog")
-    for model in accepted["models"]:
+    for model in eligible:
         row = available[model]
         selected = {"agent": "agy", "model": model, "pool": row["pool"]}
         gate.require_adapter_ready(selected, root=control)
@@ -192,7 +193,7 @@ def verify_agy_reentry(repo, control, host):
     return {"adapter": accepted["adapter"], "adapter_sha256": accepted["adapter_sha256"],
             "runtime_sha256": accepted["runtime_sha256"],
             "acceptance_sha256": accepted["acceptance_sha256"],
-            "eligible_models": list(accepted["models"]),
+            "eligible_models": list(eligible),
             "catalog_sha256": digest(control / "runtime/agy-models.json"),
             "catalog_cached_only": True, "provider_calls": 0,
             "pool_flags_changed": False, "suspensions_cleared": False}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -399,6 +400,35 @@ class PreventionReleaseTests(unittest.TestCase):
         with patch("subprocess.run", side_effect=AssertionError("No refresh permitted")):
             with self.assertRaisesRegex(RuntimeError, "No fresh local AGY catalog"):
                 deploy.verify_agy_reentry(repo, self.control, self.host)
+
+    def test_retired_gpt_does_not_block_gemini_deployment_or_change_certificate(self):
+        repo, gemini = self.certified_agy_fixture()
+        certificate_path = self.control / "config/agy-controlled.json"
+        certificate = json.loads(certificate_path.read_text())
+        proof_path = Path(certificate["acceptance_path"])
+        proof = json.loads(proof_path.read_text())
+        gpt = "gpt-oss-120b-medium"
+        certificate["models"].append(gpt)
+        proof["eligible_models"].append(gpt)
+        certificate["model_not_after"] = proof["model_not_after"] = {gpt: "2026-11-18T00:00:00Z"}
+        write(proof_path, proof)
+        certificate["acceptance_sha256"] = snap.digest(proof_path)
+        write(certificate_path, certificate)
+        before = {path: path.read_bytes() for path in (certificate_path, proof_path, self.history)}
+        gate = deploy._source_module(repo, "agy_controlled")
+        # The current cache contains Gemini only; no provider refresh is allowed.
+        with patch("subprocess.run", side_effect=AssertionError("No provider call permitted")), \
+             patch.object(gate, "_utc_now", return_value=datetime(2026, 11, 17, tzinfo=timezone.utc)):
+            with self.assertRaisesRegex(ValueError, "absent from the current local catalog"):
+                deploy.verify_agy_reentry(repo, self.control, self.host)
+        with patch("subprocess.run", side_effect=AssertionError("No provider call permitted")), \
+             patch.object(gate, "_utc_now", return_value=datetime(2026, 11, 18, tzinfo=timezone.utc)):
+            report = deploy.verify_agy_reentry(repo, self.control, self.host)
+        self.assertEqual(report["eligible_models"], [gemini])
+        self.assertEqual(report["provider_calls"], 0)
+        self.assertTrue(report["catalog_cached_only"])
+        for path, raw in before.items():
+            self.assertEqual(path.read_bytes(), raw)
 
     def test_agy_readiness_rejects_unaccepted_staged_adapter(self):
         repo, _ = self.certified_agy_fixture()

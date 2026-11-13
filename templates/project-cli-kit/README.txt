@@ -1,4 +1,4 @@
-Reusable project CLI factory and updater, version 3.5.0
+Reusable project CLI factory and updater, version 3.6.0
 
 This kit creates a new, private CLI from a sealed controller with the shared
 owner resource pools, a project-local Jev AI director and bounded
@@ -157,4 +157,4 @@ Auto/Apply change only this project's override; Cancel changes nothing.
 Existing projects can install only this companion using install_local_commands,
 without swapping runtime releases, restarting sessions or interrupting jobs.
 
-Version 3.5 packages the isolated AGY conversation adapter. Installing code does not enable a provider: each AGY route requires locally verified adapter/runtime acceptance and a fresh actual-model catalog. No native AGY gateway fallback is allowed.
+Version 3.6 retains the isolated AGY conversation transport and adds hash-bound admission for accepted Claude/GPT models, including per-model retirement deadlines. Installing code does not enable a provider: each AGY route requires locally verified adapter/runtime acceptance and a fresh actual-model catalog. GPT-OSS candidates must expire no later than the local 2026-11-18T00:00:00Z cutoff. Third-party canary acceptance and deployment remain separate stages; this package alone proves neither. No native AGY gateway fallback is allowed.

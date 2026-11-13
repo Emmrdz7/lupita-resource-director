@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.5.0",
-  "base_release": "project-cli-capabilities-3.5.0",
+  "template_version": "3.6.0",
+  "base_release": "project-cli-capabilities-3.6.0",
   "native_execution_guard_required": true,
   "default_frontend": "guarded-conversation",
   "native_agy_gateway": false,
@@ -57,7 +57,7 @@
     },
     {
       "path": "src/work_control/agy_controlled.py",
-      "sha256": "5f4dcb7592f55c89270980ae48adb28c915538bf50628e557db18aead8606399"
+      "sha256": "a6eb65dccf43cfc5c5445b374f4c3732003a50baa87bd9b36ea63743a0ae963e"
     },
     {
       "path": "src/work_control/agy_models.py",
@@ -245,7 +245,7 @@
     },
     {
       "path": "src/work_control/router.py",
-      "sha256": "ada6480c2889469f9ce0adc2b7e83f5890cc3d8d026d00b9e1e631904402c780"
+      "sha256": "42e54361683510fbd2e585c26b3815323f311f17fb74b98c4a0442589b988b8b"
     },
     {
       "path": "src/work_control/security.py",

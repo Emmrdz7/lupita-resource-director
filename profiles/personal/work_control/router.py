@@ -287,7 +287,7 @@ def filter_controlled_agy(routing: dict, *, refresh: bool = True) -> dict:
         certified = require_adapter_ready(root=root)
         if 'agy' in {str(name).lower() for name in (load_resource_config() or {}).get('disabled_agents', [])}:
             raise ConfigError("AGY remains disabled")
-        approved = set(certified['models'])
+        approved = set(certified.get('eligible_models', certified['models']))
         catalog = [row for row in load_catalog(cached_only=not refresh, root=root) if row['id'] in approved]
     except (ConfigError, OSError, ImportError, ValueError, KeyError, TypeError):
         catalog = []
@@ -296,7 +296,8 @@ def filter_controlled_agy(routing: dict, *, refresh: bool = True) -> dict:
         if isinstance(row, dict) and row.get("agent") == "agy":
             # Isolated adapter owns its own agent. Historical custom personas
             # cannot silently become a different uncustomized worker.
-            if row.get('agy_agent'):
+            expected_pool = 'antigravity_gemini' if str(row.get('model', '')).startswith('gemini-') else 'antigravity_claude_gpt'
+            if row.get('agy_agent') or row.get('pool') != expected_pool:
                 row['enabled'] = False
             if not row.get('enabled', True):
                 row['adapter_status'] = 'unavailable'
