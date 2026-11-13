@@ -2,7 +2,7 @@
   "schema": 1,
   "release": "project-cli-capabilities-3.5.0",
   "artifact": "project-cli-capabilities-3.5.0.zip",
-  "artifact_sha256": "3743142c3c32eef49ad65785ae2045018940d0ed34aed462a8ce70fc667e92e3",
+  "artifact_sha256": "72779aa12031b0a090750ff98ae2488c0f38c8a001c81d8021c7a7d1d4737ba1",
   "targets": [
     "rpminc",
     "personal",
@@ -54,7 +54,7 @@
     },
     {
       "path": "console/agy_conversation.py",
-      "sha256": "bf5906bdeb41885233faa0c967d914a4be8d0093c08f204745419b3bff415413"
+      "sha256": "088be50530b1b9747280d3f0cb53de14f5f7cca2682d5c34b47a5b393e9a0769"
     },
     {
       "path": "console/codex_conversation.py",
@@ -90,7 +90,7 @@
     },
     {
       "path": "kit-manifest.json",
-      "sha256": "ad14034e212dd1422109496ca6f12679daed40da10f41f6315fba336fe005800"
+      "sha256": "f51920c5a6c8166d7a9099c84513d716da143d58b485d5d033c425c3464f9d19"
     },
     {
       "path": "memory_initialize.py",

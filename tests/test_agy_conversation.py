@@ -257,9 +257,49 @@ class ACPInvocationTests(unittest.TestCase):
             client._verify_contract()
         self.assertEqual(seen, ['agy_controlled'] * 3)
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows runtime sharing mode')
+    def test_runtime_is_locked_before_spawn_and_released_on_spawn_failure(self):
+        runtime = self.root / 'fixture-runtime.exe'; runtime.write_bytes(b'synthetic-runtime-not-executed')
+        replacement = self.root / 'replacement.exe'; replacement.write_bytes(b'new-runtime')
+        self.acceptance.update(runtime_path=str(runtime), runtime_sha256=acp._digest(runtime))
+        args = acp.owned_command(str(runtime), self.root / 'isolation', self.context, self.root / 'logs')
+        client = acp.Client(args, self.root, dict(os.environ), self.root / 'logs')
+        def fail_spawn(*args, **kwargs):
+            with self.assertRaises(OSError):
+                os.replace(replacement, runtime)
+            self.assertEqual(runtime.read_bytes(), b'synthetic-runtime-not-executed')
+            raise OSError('synthetic spawn failure')
+        with patch.object(acp.subprocess, 'Popen', side_effect=fail_spawn):
+            with self.assertRaisesRegex(OSError, 'synthetic spawn failure'):
+                client.start()
+        self.assertIsNone(client._runtime_lease)
+        self.assertIsNone(client._job)
+        os.replace(replacement, runtime)
+        self.assertEqual(runtime.read_bytes(), b'new-runtime')
+        client.close()
+
 
 @unittest.skipUnless(os.name == 'nt', 'Windows native process containment')
 class ACPProcessContainmentTests(unittest.TestCase):
+    def test_runtime_lease_blocks_write_and_replace_until_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory).resolve() / 'fixture.exe'; runtime.write_bytes(b'verified')
+            replacement = runtime.with_name('replacement.exe'); replacement.write_bytes(b'updated')
+            lease = acp._WindowsRuntimeLease(runtime)
+            try:
+                self.assertEqual(runtime.read_bytes(), b'verified')
+                with self.assertRaises(OSError):
+                    runtime.write_bytes(b'changed')
+                with self.assertRaises(OSError):
+                    os.replace(replacement, runtime)
+                with self.assertRaises(OSError):
+                    runtime.unlink()
+            finally:
+                lease.close()
+            lease.close()
+            os.replace(replacement, runtime)
+            self.assertEqual(runtime.read_bytes(), b'updated')
+
     def test_suspended_process_runs_only_after_job_assignment(self):
         job = acp._WindowsJob(); self.addCleanup(job.close)
         process = subprocess.Popen([sys.executable, '-c', 'print("contained",flush=True)'],

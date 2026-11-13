@@ -27,6 +27,34 @@ NATIVE_DENIES = ['read_file(*)', 'write_file(*)', 'command(*)',
 TERMINAL = {'completed', 'failed', 'interrupted', 'cancelled', 'rejected'}
 
 
+class _WindowsRuntimeLease:
+    """Keep the verified executable unchanged until its owned process is closed."""
+    def __init__(self, path):
+        if os.name != 'nt':
+            raise TransportError('The controlled runtime lease is certified for Windows only')
+        import ctypes
+        from ctypes import wintypes
+        candidate = Path(path)
+        if not candidate.is_absolute() or candidate.is_symlink() or candidate.resolve() != candidate.absolute():
+            raise ValueError('Runtime lease requires an absolute, unredirected executable')
+        self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        self.kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        self.kernel.CreateFileW.restype = wintypes.HANDLE
+        self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.kernel.CloseHandle.restype = wintypes.BOOL
+        # GENERIC_READ, FILE_SHARE_READ only, OPEN_EXISTING: other readers and
+        # process creation remain possible; writes, rename and deletion do not.
+        handle = self.kernel.CreateFileW(str(candidate), 0x80000000, 1, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.handle = handle
+
+    def close(self):
+        if self.handle is not None:
+            self.kernel.CloseHandle(self.handle); self.handle = None
+
+
 class _WindowsJob:
     """Own the ACP process tree before its primary thread can execute."""
     def __init__(self):
@@ -210,6 +238,7 @@ class Client(_Client):
         self.session_cwd = self.isolation / 'workspace'
         self._seen_log_identity = None
         self._job = None
+        self._runtime_lease = None
         super().__init__(command, self.session_cwd, env, logdir)
 
     def _verify_contract(self):
@@ -243,17 +272,20 @@ class Client(_Client):
     def start(self):
         if self.process is not None:
             raise TransportError('Client already started')
-        self._verify_contract()
-        expected = [self.command[0], 'acp', '--include-default-customizations=false',
-                    '--gemini-dir', str(self.isolation / 'gemini'), '--app-data-dir', 'antigravity-cli',
-                    '--agent', 'lupita-controlled', '--log-file', str(self.acp_log), '--disable-telemetry']
-        if self.command != expected:
-            raise ValueError('Unexpected AGY invocation options')
-        if _digest(self.command[0]) != self.manifest['runtime_sha256']:
-            raise ValueError('AGY runtime changed')
-        self.logdir.mkdir(parents=True, exist_ok=True)
-        self._stderr = (self.logdir / ('acp-' + uuid.uuid4().hex + '.stderr.log')).open('xb')
         try:
+            # Acquire before hashing and keep it through process-tree shutdown,
+            # so an updater cannot replace the binary between check and launch.
+            self._runtime_lease = _WindowsRuntimeLease(self.command[0])
+            self._verify_contract()
+            expected = [self.command[0], 'acp', '--include-default-customizations=false',
+                        '--gemini-dir', str(self.isolation / 'gemini'), '--app-data-dir', 'antigravity-cli',
+                        '--agent', 'lupita-controlled', '--log-file', str(self.acp_log), '--disable-telemetry']
+            if self.command != expected:
+                raise ValueError('Unexpected AGY invocation options')
+            if _digest(self.command[0]) != self.manifest['runtime_sha256']:
+                raise ValueError('AGY runtime changed')
+            self.logdir.mkdir(parents=True, exist_ok=True)
+            self._stderr = (self.logdir / ('acp-' + uuid.uuid4().hex + '.stderr.log')).open('xb')
             self._job = _WindowsJob()
             self.process = subprocess.Popen(self.command, cwd=self.cwd, env=self.env,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
@@ -272,19 +304,23 @@ class Client(_Client):
 
     def close(self):
         # Give ACP a bounded graceful exit, then close only its non-breakaway job.
-        self._closing = True
-        if self.process is not None:
-            try:
-                self.process.stdin.close()
-            except (OSError, ValueError):
-                pass
-            try:
-                self.process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                pass
-        if self._job is not None:
-            self._job.close(); self._job = None
-        super().close()
+        try:
+            self._closing = True
+            if self.process is not None:
+                try:
+                    self.process.stdin.close()
+                except (OSError, ValueError):
+                    pass
+                try:
+                    self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+            if self._job is not None:
+                self._job.close(); self._job = None
+            super().close()
+        finally:
+            if self._runtime_lease is not None:
+                self._runtime_lease.close(); self._runtime_lease = None
 
     def verify_identity(self):
         """Use the native isolated auth receipt, never token contents or model text."""
