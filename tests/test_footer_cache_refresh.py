@@ -50,7 +50,10 @@ class FooterRefreshTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(refresh.schedule(self.root, spawn=spawn))
             self.assertFalse(lock.exists())
-            self.assertFalse(refresh.schedule(self.root, spawn=spawn))
+            # NTFS timestamps can round ahead of time.time() on CI. Exercise
+            # the actual cooldown interval using the persisted attempt clock.
+            attempted = (runtime/'resource-windows-refresh.attempt').stat().st_mtime
+            self.assertFalse(refresh.schedule(self.root, now=attempted + 1, spawn=spawn))
         spawn.assert_called_once()
 
     def test_disabled_accounts_never_queried_and_failed_quota_preserves_observation(self):
