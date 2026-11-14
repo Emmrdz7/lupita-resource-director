@@ -317,7 +317,7 @@
     },
     {
       "path": "console/guarded_tools.py",
-      "sha256": "9ca96072c39f9e59aaf2261713cd438e2a627983da0bd68beb60ce66a252203b"
+      "sha256": "da86f51eccf68d6d376f396093afe275c5b5e19beaee1be5dc466efcfcf0e1cd"
     },
     {
       "path": "console/guarded_worker.py",

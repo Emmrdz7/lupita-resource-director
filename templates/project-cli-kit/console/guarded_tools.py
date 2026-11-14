@@ -371,6 +371,16 @@ class GuardedTools:
                 f.write(json.dumps(receipt,ensure_ascii=False)+'\n');f.flush();os.fsync(f.fileno())
 
 
+def configure_protocol_stdio():
+    """MCP uses UTF-8 JSONL regardless of a Windows host's console encoding.
+
+    MCP subprocesses do not necessarily inherit PYTHONUTF8/PYTHONIOENCODING.
+    Reconfigure the actual wrappers before reading even the first request.
+    """
+    sys.stdin.reconfigure(encoding='utf-8',errors='strict')
+    sys.stdout.reconfigure(encoding='utf-8',errors='strict',newline='\n',write_through=True)
+
+
 def serve(context_path, source=sys.stdin, destination=sys.stdout):
     executor=GuardedTools(context_path)
     try:
@@ -407,10 +417,13 @@ def serve(context_path, source=sys.stdin, destination=sys.stdout):
                 response={'jsonrpc':'2.0','id':identity,'result':result}
             except Exception as error:
                 response={'jsonrpc':'2.0','id':identity,'error':{'code':-32602,'message':str(error)[:500]}}
-            destination.write(json.dumps(response,ensure_ascii=False)+'\n');destination.flush()
+            # ASCII JSON escapes are also valid UTF-8 and defend the protocol if
+            # serve() is embedded in a host with another text-stream encoding.
+            destination.write(json.dumps(response,ensure_ascii=True)+'\n');destination.flush()
     finally:executor.close()
 
 
 if __name__=='__main__':
+    configure_protocol_stdio()
     parser=argparse.ArgumentParser();parser.add_argument('--context',type=Path,required=True)
     serve(parser.parse_args().context)

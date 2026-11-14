@@ -230,6 +230,49 @@ class GuardedToolsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Invalid controller project'):GuardedTools(path).context()
 
 
+class ProtocolEncodingTests(unittest.TestCase):
+    """Real subprocess pipe encoding; no context load, media read or providers."""
+    def run_wire(self, command, requests):
+        raw=''.join(json.dumps(value,ensure_ascii=False)+'\n' for value in requests).encode('utf-8')
+        result=subprocess.run(command,input=raw,capture_output=True,timeout=10,
+            env=dict(os.environ,PYTHONUTF8='0',PYTHONIOENCODING='cp1252'),
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+        self.assertEqual(result.returncode,0,result.stderr.decode('utf-8',errors='replace'))
+        self.assertEqual(result.stderr,b'')
+        return [json.loads(line) for line in result.stdout.decode('utf-8').splitlines()]
+
+    def test_cli_uses_utf8_under_cp1252_for_tools_list_ids_and_tool_errors(self):
+        requests=[{'jsonrpc':'2.0','id':'list-réquête-漢字','method':'tools/list'},
+                  {'jsonrpc':'2.0','id':'error-niño-漢字','method':'tools/call',
+                   'params':{'name':'run_command','arguments':{'command':'not executed','timeout_seconds':121}}}]
+        rows=self.run_wire([sys.executable,'-B',str(ROOT/'scripts/guarded_tools.py'),
+                            '--context','unused-context.json'],requests)
+        self.assertEqual(rows[0]['id'],requests[0]['id'])
+        frames=next(tool for tool in rows[0]['result']['tools'] if tool['name']=='video_frames')
+        self.assertIn('1–4',frames['description'])
+        self.assertEqual(rows[1]['id'],requests[1]['id'])
+        self.assertTrue(rows[1]['result']['isError'])
+        self.assertIn('1–120',rows[1]['result']['content'][0]['text'])
+
+    def test_utf8_input_preserves_unicode_file_path_before_owned_tool_dispatch(self):
+        code=("import sys\n"
+              "sys.path.insert(0,"+repr(str(ROOT/'scripts'))+")\n"
+              "from unittest.mock import patch\n"
+              "import guarded_tools\n"
+              "guarded_tools.configure_protocol_stdio()\n"
+              "class Fixture:\n"
+              " def media(self,name,arguments,**kwargs):\n"
+              "  return {'content':[{'type':'text','text':arguments['path']}],'isError':False}\n"
+              " def close(self): pass\n"
+              "with patch('guarded_tools.GuardedTools',return_value=Fixture()):\n"
+              " guarded_tools.serve('unused-context.json')\n")
+        path='C:\\Usuarios\\Emmanuel Rodríguez\\Vídeos\\会議.png'
+        rows=self.run_wire([sys.executable,'-B','-c',code],
+            [{'jsonrpc':'2.0','id':1,'method':'tools/call',
+              'params':{'name':'view_image','arguments':{'path':path}}}])
+        self.assertEqual(rows[0]['result']['content'][0]['text'],path)
+
+
 class PowerShellDiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
