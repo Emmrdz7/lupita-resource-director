@@ -88,6 +88,12 @@ class ConversationTests(unittest.TestCase):
         other.ensure_thread({}, {'model':'m2'})
         self.assertEqual([x[0] for x in self.client.calls],['thread/start','thread/resume'])
         self.assertEqual(self.client.calls[-1][1]['threadId'],'thread-own')
+        self.assertIs(self.client.calls[-1][1]['excludeTurns'],True)
+
+    def test_resume_cannot_request_full_display_history(self):
+        self.conv.ensure_thread({'model':'m'})
+        self.conv.ensure_thread({}, {'excludeTurns':False})
+        self.assertIs(self.client.calls[-1][1]['excludeTurns'],True)
 
     def test_resume_failure_never_starts_fresh_thread(self):
         self.conv.ensure_thread({});self.client.failure='thread/resume'
