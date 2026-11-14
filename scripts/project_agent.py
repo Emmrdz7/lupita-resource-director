@@ -34,6 +34,89 @@ FILE_READ_POLICY=(
 )
 
 
+MEDIA_REVIEW_POLICY=(
+    'Use lupita_guarded.view_image to actually inspect an image. For a video, use '
+    'lupita_guarded.video_info first, then lupita_guarded.video_frames in ordered, bounded '
+    'batches (at most four timestamps per call). These tools return actual image content, '
+    'not just filenames or text. A transcript, command output or extracted file list is not '
+    'evidence of having seen the visuals. For a requested full review, work across the entire '
+    'timeline in consecutive batches and inspect changes more densely; preserve timestamps, '
+    'observations and uncovered intervals so work can continue without repeating completed '
+    'analysis. Report the real visual coverage. Timestamp samples are not continuous playback '
+    'or inspection of every frame; never claim either without evidence. Large videos can be '
+    'reviewed incrementally without putting the entire file in one context. Media outside the '
+    'project is limited to exact files explicitly named by the human for review; a file grant '
+    'does not authorize its parent directory, other accounts or another project.'
+)
+
+_MEDIA_PATH=re.compile(r'(?:[A-Za-z]:[\\/]|/)[^\r\n\x00<>|?*"\']*?\.'
+    r'(?:mp4|mov|mkv|webm|m4v|avi|png|jpg|jpeg|webp|gif|bmp|tiff)(?=$|[\s"\',;]|\.(?=\s|$))',re.I)
+
+
+def explicit_media_paths(text):
+    """Only a direct request in current human prose grants a media file read."""
+    paragraphs=text.split('\n\n');prose=paragraphs[0]
+    adjacent_files=[]
+    for paragraph in paragraphs[1:]:
+        name=paragraph.strip()
+        if len(name)>1 and name[0] in {'"',"'"} and name[-1]==name[0]:name=name[1:-1]
+        # A filename-only argument may follow the human request. Never scan
+        # later prose, code or a transcript for additional authority.
+        if not _MEDIA_PATH.fullmatch(name):break
+        adjacent_files.append(name)
+    prose=re.sub(r'```[\s\S]*?(?:```|$)|`[^`\n]*`', '',prose)
+    # Preserve a quoted filename, never quoted instructions around a filename.
+    def quote(match):
+        value=match.group(1) if match.group(1) is not None else match.group(2)
+        return value if _MEDIA_PATH.fullmatch(value) else ''
+    prose=re.sub(r'"([^"\n]*)"|\'([^\'\n]*)\'',quote,prose)
+    lines=[]
+    for line in prose.splitlines():
+        if re.match(r'^\s*(?:transcript|transcripción|transcripcion|conversation|conversación|'
+                    r'history|historial|source|código|codigo|log)\s*:',line,re.I):break
+        if (line.lstrip().startswith('>') or line.startswith(('    ','\t'))
+                or re.match(r'^\s*[\w .-]{1,40}:\s',line)):continue
+        lines.append(line)
+    prose=' '.join(lines)
+    instruction=_MEDIA_PATH.sub('',prose)
+    if re.search(r'\b(?:no\s+(?:veas|mires|abras|uses|analices|revises|proceses|leas)|'
+                 r'(?:do\s+not|don.t)\s+(?:open|read|watch|view|inspect|analyze|review|process))\b',instruction,re.I):return []
+    if not re.search(r'\b(?:ve|mira|ver|analiza|analizar|revisa|revisar|procesa|process|watch|view|'
+                     r'inspect|analyze|review|read|lee|leer|abre|open|usa|use)\b',instruction,re.I):return []
+    return list(dict.fromkeys([match.group(0).strip() for match in _MEDIA_PATH.finditer(prose)]+adjacent_files))
+
+
+def remember_media_authorizations(folder,project,project_root,text,request_id):
+    """Persist scoped human file grants; never derive grants from worker/history text."""
+    from guarded_tools import atomic_context
+    path=console_session._plain(Path(folder)/'media-authorizations.json')
+    runtime=console_session._runtime(path.parent.parent,project)
+    if path!=runtime/'recovery-console/media-authorizations.json':raise ValueError('Foreign media authorization path')
+    root=str(Path(project_root).resolve())
+    value={'schema':1,'project':project,'project_root':root,'files':[]}
+    if path.exists():
+        if path.stat().st_size>128*1024:raise ValueError('Media authorization ledger too large')
+        value=json.loads(path.read_text(encoding='utf-8'))
+        if (value.get('schema')!=1 or value.get('project')!=project
+                or value.get('project_root')!=root or not isinstance(value.get('files'),list)):
+            raise ValueError('Foreign media authorization ledger')
+        if any(not isinstance(row,dict) or row.get('origin')!='explicit_current_human_request'
+               or not isinstance(row.get('path'),str) or not _MEDIA_PATH.fullmatch(row['path'])
+               or not isinstance(row.get('request_id'),str)
+               or not re.fullmatch(r'[0-9a-f]{64}',str(row.get('request_sha256',''))) for row in value['files']):
+            raise ValueError('Invalid human media authorization record')
+    known={os.path.normcase(row['path']) for row in value['files']}
+    added=False
+    for name in explicit_media_paths(text):
+        if os.path.normcase(name) in known:continue
+        value['files'].append({'path':name,'origin':'explicit_current_human_request','request_id':request_id,
+            'request_sha256':hashlib.sha256(text.encode('utf-8')).hexdigest()})
+        known.add(os.path.normcase(name));added=True
+    if len(value['files'])>128:raise ValueError('Too many explicit media authorizations')
+    if added:atomic_context(path,value)
+    return [row['path'] for row in value['files']]
+
+
 def conversation_rules(rules):
     replaced={
         'Honor .aiignore and do not open raw transcripts, NDJSON/JSONL dumps, credentials, cookies, tokens, private keys, or browser profiles.',
@@ -54,7 +137,9 @@ def explicit_resource_choice(text,workers):
     prose=re.sub(r'```[\s\S]*?(?:```|$)|"[^"\n]*"|\'[^\'\n]*\'', '',prose)
     prose=' '.join(line for line in prose.splitlines() if not line.lstrip().startswith('>')
                    and not re.match(r'^\s*[\w .-]{1,40}:\s',line))
-    match=re.search(r'\b(?:con|with|usa|use|utiliza|using)\s+(?:el\s+modelo\s+|modelo\s+)?'
+    match=re.search(r'\b(?:con|with|usa|use|utiliza|using|'
+                    r'(?:quiero|quier|necesito)\s+(?:que|quie)\s+(?:lo\s+)?(?:vea|analice|procese|revise))\s+'
+                    r'(?:el\s+modelo\s+|modelo\s+)?'
                     r'(?P<model>gpt-\d+(?:\.\d+)?-(?:astra|sol|terra|luna)|astra|sol|terra|luna)'
                     r'(?:\s+(?P<version>\d+(?:\.\d+)?))?\s+'
                     r'(?P<effort>very\s+high|muy\s+alto|ultra|xhigh|max|high|medium|low|bajo|medio|alto)\b',prose,re.I)
@@ -92,7 +177,7 @@ def include_explicit_candidate(routing,requested,mode,action):
     return result
 
 
-def conversation_instructions():
+def conversation_instructions(provider='codex'):
     return (
         'You are the complete operational assistant for this project, not a paste-only assistant. '
         'Carry the conversation forward: answer questions, clarify when genuinely needed, inspect files, '
@@ -115,7 +200,7 @@ def conversation_instructions():
         'InProgress status does not establish task completion or service health. '
         'Keep answers direct, concise and in the user language. Show useful progress, not internal '
         'routing/guardrail boilerplate. Report actual failures and do not invent completion. '
-        + FILE_READ_POLICY
+        + FILE_READ_POLICY+(' '+MEDIA_REVIEW_POLICY if provider=='codex' else '')
     )
 
 
@@ -140,11 +225,14 @@ def server_command(runtime, account_home, guard_context=None):
                           'skills.include_instructions':'false','skills.bundled.enabled':'false',
                           'mcp_servers.lupita_guarded.enabled':'true',
                           'mcp_servers.lupita_guarded.required':'true',
-                          'mcp_servers.lupita_guarded.enabled_tools':'["run_command"]',
+                          'mcp_servers.lupita_guarded.enabled_tools':'["run_command", "view_image", "video_info", "video_frames"]',
                           'mcp_servers.lupita_guarded.default_tools_approval_mode':'"prompt"',
                           # Only the user-authorized owned entry point is preapproved.
                           # Its command sandbox and durable execution gates still apply.
                           'mcp_servers.lupita_guarded.tools.run_command.approval_mode':'"approve"',
+                          'mcp_servers.lupita_guarded.tools.view_image.approval_mode':'"approve"',
+                          'mcp_servers.lupita_guarded.tools.video_info.approval_mode':'"approve"',
+                          'mcp_servers.lupita_guarded.tools.video_frames.approval_mode':'"approve"',
                           'mcp_servers.lupita_guarded.command':json.dumps(sys.executable),
                           'mcp_servers.lupita_guarded.args':json.dumps(['-B',str(Path(__file__).with_name('guarded_tools.py')),'--context',str(guard_context)]),
                           'mcp_servers.lupita_guarded.tool_timeout_sec':'135'}.items():
@@ -273,7 +361,7 @@ class ProjectAgent:
         try:
             conversation = AgyConversation(client,self.project,self.root,self.folder/'agy-thread.json',account_binding=binding)
             params = {'cwd':str(self.root),'model':selected['model'],'effort':selected.get('effort'),
-                      'developerInstructions':conversation_instructions()}
+                      'developerInstructions':conversation_instructions('agy')}
             conversation.ensure_thread(params,params)
             self.client=client;self.conversation=conversation;self._account=executor
         except BaseException:client.close();raise
@@ -367,6 +455,7 @@ class ProjectAgent:
         with (request/'stderr.log').open('w',encoding='utf-8') as diagnostic,redirect_stderr(diagnostic):
             try:
                 router=self.module('router');packet_module=self.module('packet')
+                authorized_media_paths=remember_media_authorizations(self.folder,self.project,self.root,text,identity)
                 state=console_session.load(self.runtime,self.project)
                 mode='meeting' if state['mode']=='meeting' else router.infer_mode(resolved_text)
                 # Public web research uses native search, not a logged-in browser capture.
@@ -404,7 +493,7 @@ class ProjectAgent:
                             execution_context={
                                 'project':self.project,
                                 'host':'project-owned guarded local execution',
-                                'local_tools':'The worker can attempt local file reads and scoped commands through the guarded tool host. These tools belong to the executor, independently of model capability labels.',
+                                'local_tools':'The worker can attempt local file reads and scoped commands through the guarded tool host. Codex workers additionally have view_image/video_info/video_frames returning actual images and bounded video frames. The currently certified AGY transport exposes run_command only. These tools belong to the executor, independently of model capability labels.',
                                 'workspace':str(self.root),
                                 'file_read_policy':FILE_READ_POLICY,
                                 'scope':'The workspace boundary controls writes; being outside the workspace does not by itself mean an explicitly requested file cannot be read. Actual OS/tool access must be checked by the worker.',
@@ -425,16 +514,27 @@ class ProjectAgent:
                                     (request/'routing-input.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
                                 return original_choose(**{**kw,'task':brief})
                             jev.choose=choose_for_conversation
+                    overrides=self.module('resource_override');original_override=overrides.read
+                    current=original_override(self.project)
+                    workers=None
                     # A direct human choice is a per-turn Jev constraint, not
                     # a persistent preference and not a post-decision swap.
                     if re.search(r'\b(?:astra|sol|terra|luna)\b',text,re.I):
-                        requested=explicit_resource_choice(text,self.module('resource_menu').catalog(self.project)['workers'])
+                        workers=self.module('resource_menu').catalog(self.project)['workers']
+                        requested=explicit_resource_choice(text,workers)
                     if requested:
-                        overrides=self.module('resource_override');original_override=overrides.read
-                        current=original_override(self.project)
                         choice={**current,'worker':{'kind':'profile','value':requested['profile']},
                                 'origin':'explicit_current_human_request','revision':identity}
                         overrides.read=lambda project:choice if project==self.project else original_override(project)
+                    elif current['worker']['kind']=='profile':
+                        # /command validates against the whole catalog. Its
+                        # exact Codex choice must also reach read-only modes,
+                        # even when their default list omits that model/effort.
+                        if workers is None:workers=self.module('resource_menu').catalog(self.project)['workers']
+                        manual=next((row for row in workers if row['profile']==current['worker']['value']),None)
+                        if manual is None:raise ValueError('El recurso elegido en /command no está disponible; no se sustituyó')
+                        if manual.get('agent')=='codex' and manual.get('pool')=='openai_personal':requested=manual
+                    if requested:
                         accounts=self.module('codex_accounts');original_expand=accounts.expand_routing
                         def expand_requested(routing):
                             return include_explicit_candidate(original_expand(routing),requested,mode,action)
@@ -479,7 +579,8 @@ class ProjectAgent:
                     emit('La asesoría sigue pendiente de confirmar. Se conservó su referencia; no se reenvió ni se inició otro trabajador.')
                     return payload
                 if not packet.advice.get('attached'):self.module('director_advice').attach_advice(packet)
-                self._active_guard={'workflow_id':workflow,'request_id':identity,'mode':mode}
+                self._active_guard={'workflow_id':workflow,'request_id':identity,'mode':mode,
+                                    'authorized_media_paths':authorized_media_paths}
                 self._connect(selected)
                 resources=self.module('global_resources')
                 reservation=resources.acquire_reservation(packet_id=packet.packet_id,project=self.project,

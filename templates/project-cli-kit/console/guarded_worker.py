@@ -16,7 +16,7 @@ import re
 import sys
 import uuid
 
-HOST_FILES = ('guarded_worker.py', 'guarded_tools.py', 'guarded_command.py', 'codex_conversation.py', 'agy_conversation.py',
+HOST_FILES = ('guarded_worker.py', 'guarded_tools.py','guarded_media.py', 'guarded_command.py', 'codex_conversation.py', 'agy_conversation.py',
               'project_agent.py', 'project_console.py', 'console_session.py', 'console_input.py')
 
 

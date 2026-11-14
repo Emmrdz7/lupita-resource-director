@@ -15,7 +15,7 @@ TARGETS = {"rpminc", "personal", "station", "tcna", "smurfit", "new-project"}
 def verify(target: str) -> dict:
     if target not in TARGETS:
         raise ValueError("unsupported target")
-    release = REPO / "releases/project-cli-capabilities-3.7.0"
+    release = REPO / "releases/project-cli-capabilities-3.7.1"
     manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
     archive = release / manifest["artifact"]
     actual = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -30,9 +30,9 @@ def verify(target: str) -> dict:
         raise ValueError("context or runtime artifact entered the package")
     required_console = {"project_console.py", "console_input.py", "project_agent.py",
                         "console_display.py", "console_live.py",
-                        "codex_conversation.py", "agy_conversation.py", "console_session.py", "guarded_tools.py", "guarded_command.py", "guarded_worker.py"}
+                        "codex_conversation.py", "agy_conversation.py", "console_session.py", "guarded_tools.py", "guarded_media.py", "guarded_command.py", "guarded_worker.py"}
     for name in required_console:
-        if "project-cli-capabilities-3.7.0/console/" + name not in names:
+        if "project-cli-capabilities-3.7.1/console/" + name not in names:
             raise ValueError("protected console is missing: " + name)
     template = REPO / "templates/project-cli-kit/src/work_control"
     if target in {"personal", "station"}:

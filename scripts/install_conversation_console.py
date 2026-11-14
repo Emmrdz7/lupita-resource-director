@@ -14,7 +14,7 @@ import sys
 from project_console import IDS, require_pool_backends, plain, resolve
 
 FILES=('project_console.py','console_input.py','project_agent.py',
-       'codex_conversation.py','agy_conversation.py','console_session.py','guarded_tools.py','guarded_command.py','guarded_worker.py')
+       'codex_conversation.py','agy_conversation.py','console_session.py','guarded_tools.py','guarded_media.py','guarded_command.py','guarded_worker.py')
 
 
 def atomic(path,data):

@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "template_version": "3.7.0",
-  "base_release": "project-cli-capabilities-3.7.0",
+  "template_version": "3.7.1",
+  "base_release": "project-cli-capabilities-3.7.1",
   "native_execution_guard_required": true,
   "default_frontend": "guarded-conversation",
   "native_agy_gateway": false,
@@ -312,12 +312,16 @@
       "sha256": "aaceb1bf72f05c21c3614b9695801ccd48c0eb8afb7797f99f07156951a15bb0"
     },
     {
+      "path": "console/guarded_media.py",
+      "sha256": "cae5e4f6c65fc244b74ddf13e2630123791c8353d21cbcb07eb9c051b602c7bb"
+    },
+    {
       "path": "console/guarded_tools.py",
-      "sha256": "fdcf6cbaed52550cf2bcb667a53b50fbd65332388315e9a0275506ec9df36f0f"
+      "sha256": "da86f51eccf68d6d376f396093afe275c5b5e19beaee1be5dc466efcfcf0e1cd"
     },
     {
       "path": "console/guarded_worker.py",
-      "sha256": "88a55f393b609ef44e1f3ea016f3eed5565eb5a2bf48ace76134b191410f9836"
+      "sha256": "db8c8cf593ab45eed24ff9b0bcebed3e3a5cf2ab1642fade045d832d024031ce"
     },
     {
       "path": "console/native_gateway_hook.py",
@@ -329,7 +333,7 @@
     },
     {
       "path": "console/project_agent.py",
-      "sha256": "b5ae3b3685b821cbc5dbae0ea83b05da5abd03faf0269e3ba1a4cc4752652990"
+      "sha256": "281bd3b62a561ee71df68920875a7776c1e60effbbc2cf92aa28b168ff650adf"
     },
     {
       "path": "console/project_console.py",
