@@ -36,3 +36,5 @@
 
 /scripts/guarded_media.py -text
 /releases/project-cli-capabilities-3.7.1/** -text
+
+/releases/project-cli-capabilities-3.7.2/** -text

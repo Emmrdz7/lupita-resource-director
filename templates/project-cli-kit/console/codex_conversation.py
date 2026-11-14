@@ -166,6 +166,11 @@ class Conversation:
         if self.thread_id:
             if params.get('threadId',self.thread_id)!=self.thread_id:raise ValueError('Thread ID mismatch')
             params['threadId']=self.thread_id
+            # Resume the existing server-side history, but do not hydrate its
+            # entire display copy over stdio. Image-heavy histories can exceed
+            # the bounded RPC frame even though each original tool result fits.
+            # This protocol option changes only the reply, not model context.
+            params['excludeTurns']=True
             result=self.client.request('thread/resume',params,timeout=30)
         else:
             # Thread start itself is not retried if an uncertain reply occurs.

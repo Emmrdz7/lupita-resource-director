@@ -44,8 +44,8 @@ def build() -> dict:
         files.append({"path": relative, "sha256": sha256(path)})
     return {
         "schema": 1,
-        "template_version": "3.7.1",
-        "base_release": "project-cli-capabilities-3.7.1",
+        "template_version": "3.7.2",
+        "base_release": "project-cli-capabilities-3.7.2",
         "native_execution_guard_required": True,
         "default_frontend": "guarded-conversation",
         "native_agy_gateway": False,
